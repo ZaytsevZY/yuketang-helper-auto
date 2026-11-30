@@ -5,13 +5,13 @@
   <a href="https://github.com/ZaytsevZY/yuketang-helper-auto/blob/main/LICENSE">
     <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="license"/>
   </a>
-  <a href="manifest.json">
-    <img src="https://img.shields.io/badge/version-2.0.0-blue.svg" alt="版本">
+  <a href="https://github.com/ZaytsevZY/yuketang-helper-auto/releases/tag/v2.0.0-preview">
+    <img src="https://img.shields.io/badge/Desktop-2.0.0--preview-blue.svg" alt="桌面版 2.0.0-preview">
   </a>
-  <a href="#">
-    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-green.svg" alt="适配平台">
+  <a href="#简介">
+    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Android%20%7C%20Chrome%20%7C%20Edge-green.svg" alt="适配平台">
   </a>
-</a>
+</p>
 
 ![](./static/logo.png)
 
@@ -25,27 +25,42 @@
 </html>
 
 
-[返回旧版](./README_origin.md)
-
-## Android 手机版
-
-新增原生 Android 客户端，支持课堂连接、题目同步、AI 问答、课件浏览和可暂停的自动回答。安装、模型配置及构建说明见 [Android README](./ykt-helper-android/README.md)，已验证范围见 [测试记录](./ykt-helper-android/TESTING.md)。
-
 ## 简介
 
-> Latest Release：2.0.0-preview 20260906
+雨课堂助手是基于[原版雨课堂助手](https://github.com/hotwords123/yuketang-helper)开发的开源学习工具，提供课堂提醒、课件浏览和 AI 问答。项目采用 [MIT 许可证](./LICENSE)。
 
-[雨课堂助手](https://github.com/hotwords123/yuketang-helper.git)的最新修改版本，为您的雨课堂学习提供各类模型服务。在阅读[证书](LICENSE)（MIT LICENSE）后，你可以自由对本项目进行使用或开发。
+### 电脑版 · Windows / macOS
 
-- 本项目仅供学习参考，建议独立思考解决问题
+从发行页下载对应系统的安装包。打开应用后选择雨课堂服务器并登录，再在「课堂」里选择课程，点击「连接所选课堂」。
 
-- 本项目可能会产生API使用费用，请注意消费
+[下载桌面版](https://github.com/ZaytsevZY/yuketang-helper-auto/releases/tag/v2.0.0-preview) · [桌面端文档](./ykt-helper-desktop/README.md)
 
-- 本项目不会线上存储用户的任何个人信息或其他敏感信息
+<img src="./static/desktop/7.png" alt="电脑版的雨课堂登录页面和课堂列表" width="720">
 
-- 本项目对雨课堂/荷塘雨课堂进行持续支持，长江/黄河服务器诚邀社区支持
+### 手机版 · Android
 
-## Quick Start
+按构建说明生成并安装 APK。在手机上打开应用，点击「打开雨课堂登录」。登录后回到「课堂」选课，就可以查看题目和课件。
+
+[Android 构建说明](./ykt-helper-android/README.md#构建与验证) · [手机版使用说明](./ykt-helper-android/README.md#使用)
+
+<img src="./static/android/problem-details.png" alt="Android 版课堂题目、课件页码和已提交的答案" width="300">
+
+### 浏览器插件版 · Chrome / Edge
+
+先安装 Tampermonkey（篡改猴），再安装雨课堂助手脚本。登录雨课堂并进入课堂后，从页面左下角打开助手工具栏。
+
+[安装 Tampermonkey](https://www.tampermonkey.net/) · [一键安装脚本](https://update.greasyfork.org/scripts/531469/AI%E9%9B%A8%E8%AF%BE%E5%A0%82%E5%8A%A9%E6%89%8B.user.js) · [浏览器版安装说明](./README_origin.md#安装方法)
+
+<img src="./static/ppt.png" alt="浏览器插件版在课堂页面左下角的工具栏" width="650">
+
+使用 AI 问答前，请先[配置模型 API](#附录1-api-申请与配置)。
+
+- 本项目供学习参考，请独立思考并遵守课程规则。
+- 调用模型 API 可能产生费用。
+- 本项目不会在线存储用户的个人信息或其他敏感信息。
+- 项目持续维护雨课堂和荷塘雨课堂的支持，欢迎社区参与长江雨课堂和黄河雨课堂的适配。
+
+## 从源码运行桌面端
 
 - 安装 [Node.js](https://nodejs.org/en) 24.x 和 npm 11.x。
 
@@ -63,12 +78,10 @@ npm start
 |---|---|---|
 |`ykt-helper`|Edge/Chrome 浏览器|`1.21.5` 正在更新|
 |`ykt-helper-desktop`|Windows/macOS 独立客户端（不包含编译后的软件）|`2.0.0-preview`正在更新|
-|`ykt-helper-android`|Android 移动端|正在开发|
+|`ykt-helper-android`|Android 移动端|`0.3.8`，可从源码构建|
 
 
 ## 功能
-
-![](./static/desktop/7.png)
 
 ![](./static/desktop/3.png)
 
@@ -188,22 +201,28 @@ npm run cli -- answer propose <problem-id>
 
 ---
 
-## 附录1 API 申请方法
+## 附录1 API 申请与配置
 
-以Kimi API为例：
+1. 登录 [DeepSeek 开放平台](https://platform.deepseek.com/)，在 [API Keys](https://platform.deepseek.com/api_keys) 页面创建并复制密钥。
+2. 在对应版本中打开下表列出的设置入口，粘贴 API Key 并填写接口地址。电脑版和 Android 版可以直接选择 DeepSeek 服务商。
+3. 将文本模型设为 `deepseek-flash`。如果要用课件图片提问，也可以将图像模型设为 `deepseek-flash`。保存配置后，可用一条简短的提问确认连接。按需充值，费用见 [DeepSeek 官方价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)。
 
-1. 访问[月之暗面开放平台](https://platform.moonshot.cn/)，进行注册登录
-2. 点击左侧API keys一栏，点击创建API key，命名后会生成一串以sk开头的随机字符，就是key。保管好这个key，你可以将他复制到本地安全的地方。这个key不能再次生成或查看！如果丢了，需要重新生成新的key。（生成key不需要任何花费）
-3. 充值任意金额后，这个key就可以使用了。你可以将key设置到本项目中进行使用，或使用其他方式调用。
+|版本|设置入口|接口地址|
+|---|---|---|
+|电脑版|助手面板 → 模型 → 连接模型服务|`https://api.deepseek.com`|
+|Android 手机版|配置 → DeepSeek → 启用当前配置|`https://api.deepseek.com`|
+|浏览器插件版|课堂工具栏 → 设置 → 新增配置|`https://api.deepseek.com/chat/completions`|
 
-目前支持大部分 OpenAI 协议模型，包括 GPT/Grok/DeepSeek/GLM/Kimi/MiniMax 等；不支持 Anthropic 协议的模型。
+[DeepSeek 官方 API 文档](https://api-docs.deepseek.com/zh-cn/)
 
-以下中转站也可以获取 API key：
+三个版本的模型配置均使用 OpenAI 兼容接口。
+
+也可以在以下平台申请 API Key。
 
 |API提供商|url|购买KEY|
 |---|---|---|
 |硅基流动|https://api.siliconflow.cn/v1/chat/completions|[硅基流动](https://cloud.siliconflow.cn/me/models)|
 |阿里云|https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions|[阿里云百炼](https://bailian.console.aliyun.com/)|
-|并行科技|https://ai.paratera.com/v1/chat/completions|[清华](easycompute.cs.tsinghua.edu.cn/home) / [其他学校](https://ai.paratera.com/#/lms/api)|
+|并行科技|https://ai.paratera.com/v1/chat/completions|[清华](https://easycompute.cs.tsinghua.edu.cn/home) / [其他学校](https://ai.paratera.com/#/lms/api)|
 
 可以在设置中管理所有 API key 和当前使用的 API key
