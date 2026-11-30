@@ -2,6 +2,7 @@
   "name": "yuketang-helper-desktop-package",
   "productName": "雨课堂助手",
   "version": "2.0.0",
+  "releaseChannel": "preview",
   "private": true,
   "description": "雨课堂助手 macOS / Windows 桌面端",
   "author": "Yuketang Helper contributors",

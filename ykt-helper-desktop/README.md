@@ -256,7 +256,7 @@ npm run make:mac -- --arch arm64
 npm run make:mac -- --arch x64
 ```
 
-默认构建当前机器架构，不生成 universal 包。`.app` 位于 `desktop/out/macos/local/雨课堂助手-darwin-<arch>/`，DMG 和 ZIP 位于该输出根目录的 `make/` 下，文件名形如 `Yuketang-Helper-v2.0.0-macOS-arm64-Local.dmg`。将 DMG 内的“雨课堂助手”拖入“应用程序”后运行。macOS 使用固定 Bundle ID `cn.yuketang.helper.desktop`，不会运行 Windows 的 locale 清理、`ykt.cmd` 或 Portable 标记逻辑。
+默认构建当前机器架构，不生成 universal 包。`.app` 位于 `desktop/out/macos/local/雨课堂助手-darwin-<arch>/`，DMG 和 ZIP 位于该输出根目录的 `make/` 下，文件名形如 `Yuketang-Helper-v2.0.0-preview-macOS-arm64-Local.dmg`。将 DMG 内的“雨课堂助手”拖入“应用程序”后运行。macOS 使用固定 Bundle ID `cn.yuketang.helper.desktop`，不会运行 Windows 的 locale 清理、`ykt.cmd` 或 Portable 标记逻辑。
 
 DMG 生成依赖 `macos-alias` 和 `fs-xattr` 的原生模块，安装依赖时应允许安装脚本执行。若曾使用 `--ignore-scripts`，出现缺少 `volume.node` 或 `xattr` 的错误，可在 macOS 上执行 `npm rebuild macos-alias fs-xattr` 后重试。
 
@@ -272,7 +272,7 @@ npm run make:mac:release -- --arch arm64
 npm run make:mac:release -- --arch x64
 ```
 
-正式产物输出到 `desktop/out/macos/release/`，文件名形如 `Yuketang-Helper-v2.0.0-macOS-arm64.dmg`。正式流程启用 Electron 默认的分进程权限配置及 Hardened Runtime，签名、公证任一步失败都会终止构建，不会降级成未签名发行物。签名完成后不修改应用包内容。签名及公证使用 [Electron Forge 官方流程](https://www.electronforge.io/guides/code-signing/code-signing-macos)。
+正式产物输出到 `desktop/out/macos/release/`，文件名形如 `Yuketang-Helper-v2.0.0-preview-macOS-arm64.dmg`。正式流程启用 Electron 默认的分进程权限配置及 Hardened Runtime，签名、公证任一步失败都会终止构建，不会降级成未签名发行物。签名完成后不修改应用包内容。签名及公证使用 [Electron Forge 官方流程](https://www.electronforge.io/guides/code-signing/code-signing-macos)。
 
 运行桌面端后，可调用包内 CLI（无需另外安装 Node.js）：
 
@@ -291,7 +291,7 @@ npm run make:win
 npm run make:portable
 ```
 
-在 Windows 上生成发行包时，Squirrel.Windows 安装器输出到 `desktop/out/windows/installer/`，文件名形如 `Yuketang-Helper-v2.0.0-Windows-x64-Setup.exe`。便携 ZIP 输出到 `desktop/out/windows/portable/`，文件名形如 `Yuketang-Helper-v2.0.0-Windows-x64-Portable.zip`。桌面产物使用 `desktop/package.json` 的版本号和本次打包的目标架构。运行桌面端后，可通过应用根目录中的 `ykt.cmd` 执行 `status` 等 desktop-attached CLI 命令。Portable 会把 Cookie、缓存和应用数据写到可执行文件旁的 `ykt-helper-data`。
+在 Windows 上生成发行包时，Squirrel.Windows 安装器输出到 `desktop/out/windows/installer/`，文件名形如 `Yuketang-Helper-v2.0.0-preview-Windows-x64-Setup.exe`。便携 ZIP 输出到 `desktop/out/windows/portable/`，文件名形如 `Yuketang-Helper-v2.0.0-preview-Windows-x64-Portable.zip`。桌面文件名使用本次打包的目标架构。发行版本名由 `desktop/package.json` 的 `version` 和 `releaseChannel` 组成，当前为 `2.0.0-preview`。运行桌面端后，可通过应用根目录中的 `ykt.cmd` 执行 `status` 等 desktop-attached CLI 命令。Portable 会把 Cookie、缓存和应用数据写到可执行文件旁的 `ykt-helper-data`。
 
 若当前网络无法访问 GitHub 的 Electron 分发地址，可在构建终端临时指定镜像后重试：
 

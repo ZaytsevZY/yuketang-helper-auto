@@ -25,7 +25,11 @@ function checkTarget(expected, platform, arch) {
 
 async function nameReleaseArtifacts(makeResults, platformName, suffixes) {
   for (const result of makeResults) {
-    const baseName = `Yuketang-Helper-v${result.packageJSON.version}-${platformName}-${result.arch}`;
+    const { version, releaseChannel } = result.packageJSON;
+    const releaseVersion = releaseChannel
+      ? `${version}-${releaseChannel}`
+      : version;
+    const baseName = `Yuketang-Helper-v${releaseVersion}-${platformName}-${result.arch}`;
     result.artifacts = await Promise.all(
       result.artifacts.map(async (artifact) => {
         const extension = path.extname(artifact);

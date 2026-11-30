@@ -48,10 +48,12 @@ describe('platform-specific desktop packaging', () => {
     ).toBe(true);
   });
 
-  it('names download artifacts using the package version and target architecture', async () => {
+  it.each([
+    [{ version: '2.4.0', releaseChannel: 'preview.1' }, '2.4.0-preview.1'],
+    [{ version: '2.4.0' }, '2.4.0'],
+  ])('names download artifacts with release version %j → %s', async (packageJSON, releaseVersion) => {
     const outputRoot = await mkdtemp(join(tmpdir(), 'ykt-artifacts-'));
-    const version = '2.4.0-preview.1';
-    const prefix = `Yuketang-Helper-v${version}`;
+    const prefix = `Yuketang-Helper-v${releaseVersion}`;
     const cases = [
       {
         config: winConfig({}),
@@ -102,7 +104,7 @@ describe('platform-specific desktop packaging', () => {
         for (const artifact of artifacts) await writeFile(artifact, artifact);
 
         const [result] = await config.hooks.postMake({}, [
-          { platform, arch, packageJSON: { version }, artifacts },
+          { platform, arch, packageJSON, artifacts },
         ]);
         expect(result.artifacts).toEqual(
           entries.map(([, filename]) => join(directory, filename)),
