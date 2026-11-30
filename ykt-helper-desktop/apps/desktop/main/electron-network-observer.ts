@@ -19,6 +19,7 @@ interface CdpRequestMetadata {
   url: string;
   body: string | null;
   headers: Readonly<Record<string, string>>;
+  stream?: ResponseBodyStream;
 }
 
 interface CdpResponseMetadata {
@@ -27,6 +28,14 @@ interface CdpResponseMetadata {
   mimeType: string;
   resourceType: string;
   headers: Readonly<Record<string, string>>;
+  stream?: ResponseBodyStream;
+}
+
+interface ResponseBodyStream {
+  buffered: Promise<Buffer | null>;
+  chunks: Buffer[];
+  byteLength: number;
+  overflowed: boolean;
 }
 
 interface CdpMessage {
@@ -34,6 +43,7 @@ interface CdpMessage {
   type?: string;
   encodedDataLength?: number;
   dataLength?: number;
+  data?: string;
   errorText?: string;
   request?: {
     method?: string;
@@ -52,6 +62,11 @@ interface CdpMessage {
   url?: string;
   errorMessage?: string;
 }
+
+// A fast response may finish before Chromium handles the stream command.
+const LESSON_RESOURCE_BUFFER_LIMIT = 32 * 1024 * 1024;
+const LESSON_TOTAL_BUFFER_LIMIT = 64 * 1024 * 1024;
+const STREAMED_BODY_LIMIT = 64 * 1024 * 1024;
 
 export class ElectronNetworkObserver {
   readonly #requests = new Map<number, RequestMetadata>();
@@ -143,6 +158,10 @@ export class ElectronNetworkObserver {
       void this.handleDebuggerMessage(method, params as CdpMessage);
     });
     this.contents.debugger.on('detach', (_event, reason) => {
+      this.#cdpRequests.clear();
+      this.#cdpResponses.clear();
+      this.#receivedBytes.clear();
+      this.#webSockets.clear();
       this.#deepCapture = false;
       if (!this.#manualDetach) {
         this.#deepCaptureError = `深度捕获已断开：${reason}`;
@@ -192,14 +211,19 @@ export class ElectronNetworkObserver {
 
     if (method === 'Network.requestWillBeSent') {
       this.#receivedBytes.set(requestId, 0);
-      this.#cdpRequests.set(requestId, {
+      const url = params.request?.url ?? '';
+      const request: CdpRequestMetadata = {
         method: params.request?.method ?? 'GET',
-        url: params.request?.url ?? '',
+        url,
         body: params.request?.postData ?? null,
         headers: flattenUnknownHeaders(params.request?.headers),
-      });
+      };
+      if (this.lessonCollector && isLessonDataResponseUrl(url)) {
+        request.stream = this.startResponseStream(requestId);
+      }
+      this.#cdpRequests.set(requestId, request);
       this.lessonCollector?.observeCollectionRequest({
-        url: params.request?.url ?? '',
+        url,
         phase: 'requesting',
       });
       return;
@@ -210,6 +234,16 @@ export class ElectronNetworkObserver {
         (this.#receivedBytes.get(requestId) ?? 0) + (params.dataLength ?? 0);
       this.#receivedBytes.set(requestId, receivedBytes);
       const response = this.#cdpResponses.get(requestId);
+      const stream = response?.stream;
+      if (stream && params.data && !stream.overflowed) {
+        stream.byteLength += Buffer.byteLength(params.data, 'base64');
+        if (stream.byteLength > STREAMED_BODY_LIMIT) {
+          stream.overflowed = true;
+          stream.chunks.length = 0;
+        } else {
+          stream.chunks.push(Buffer.from(params.data, 'base64'));
+        }
+      }
       if (!response || (response.status >= 200 && response.status < 300))
         this.lessonCollector?.observeCollectionRequest({
           url:
@@ -240,14 +274,25 @@ export class ElectronNetworkObserver {
     if (method === 'Network.responseReceived') {
       const response = params.response;
       if (!response) return;
-      const metadata = {
-        url: response.url ?? this.#cdpRequests.get(requestId)?.url ?? '',
+      const request = this.#cdpRequests.get(requestId);
+      const metadata: CdpResponseMetadata = {
+        url: response.url ?? request?.url ?? '',
         status: response.status ?? 0,
         mimeType: response.mimeType ?? '',
         resourceType: params.type ?? 'Other',
         headers: flattenUnknownHeaders(response.headers),
       };
       this.#cdpResponses.set(requestId, metadata);
+      if (
+        this.lessonCollector &&
+        metadata.status >= 200 &&
+        metadata.status < 300 &&
+        isCapturableResponse(metadata, false) &&
+        isLessonDataResponseUrl(metadata.url)
+      ) {
+        metadata.stream =
+          request?.stream ?? this.startResponseStream(requestId);
+      }
       this.lessonCollector?.observeCollectionRequest({
         url: metadata.url,
         phase:
@@ -278,10 +323,21 @@ export class ElectronNetworkObserver {
     }
 
     if (method === 'Network.loadingFinished') {
-      await this.captureResponseBody(requestId, params.encodedDataLength ?? 0);
+      const request = this.#cdpRequests.get(requestId);
+      const response = this.#cdpResponses.get(requestId);
+      const receivedBytes = this.#receivedBytes.get(requestId) ?? 0;
       this.#cdpRequests.delete(requestId);
       this.#cdpResponses.delete(requestId);
       this.#receivedBytes.delete(requestId);
+      if (response) {
+        await this.captureResponseBody(
+          requestId,
+          request,
+          response,
+          params.encodedDataLength ?? 0,
+          receivedBytes,
+        );
+      }
       return;
     }
 
@@ -362,22 +418,34 @@ export class ElectronNetworkObserver {
     }
   }
 
+  private startResponseStream(requestId: string): ResponseBodyStream {
+    const buffered = this.contents.debugger
+      .sendCommand('Network.streamResourceContent', { requestId })
+      .then((result: { bufferedData?: string }) =>
+        typeof result.bufferedData === 'string'
+          ? Buffer.from(result.bufferedData, 'base64')
+          : null,
+      )
+      .catch(() => null);
+    return { buffered, chunks: [], byteLength: 0, overflowed: false };
+  }
+
   private async captureResponseBody(
     requestId: string,
+    request: CdpRequestMetadata | undefined,
+    response: CdpResponseMetadata,
     encodedDataLength: number,
+    receivedBytes: number,
   ): Promise<void> {
-    const response = this.#cdpResponses.get(requestId);
-    if (!response) return;
     const successful = response.status >= 200 && response.status < 300;
     const profile = this.recorder.captureProfile;
-    if (
-      !isCapturableResponse(
-        response,
-        encodedDataLength,
-        profile.resourceBufferLimitBytes,
-        profile.captureBinaryBodies,
-      )
-    ) {
+    const resourceBufferLimit = response.stream
+      ? Math.max(profile.resourceBufferLimitBytes, LESSON_RESOURCE_BUFFER_LIMIT)
+      : profile.resourceBufferLimitBytes;
+    const canReadCache =
+      encodedDataLength <= resourceBufferLimit &&
+      isCapturableResponse(response, profile.captureBinaryBodies);
+    if (!response.stream && !canReadCache) {
       if (successful)
         this.lessonCollector?.observeCollectionRequest({
           url: response.url,
@@ -388,16 +456,44 @@ export class ElectronNetworkObserver {
     }
     const neededByLessonCollector =
       this.lessonCollector !== undefined &&
-      (isPresentationResponseUrl(response.url) ||
-        isClassroomReportUrl(response.url) ||
+      (isLessonDataResponseUrl(response.url) ||
         isProblemSubmissionResponseUrl(response.url));
     if (!this.#deepCapture && !neededByLessonCollector) return;
 
     try {
-      const result = (await this.contents.debugger.sendCommand(
-        'Network.getResponseBody',
-        { requestId },
-      )) as { body?: string; base64Encoded?: boolean };
+      const stream = response.stream;
+      const buffered = stream ? await stream.buffered : null;
+      const byteLength = (buffered?.length ?? 0) + (stream?.byteLength ?? 0);
+      if (stream?.overflowed || byteLength > STREAMED_BODY_LIMIT) {
+        this.lessonCollector?.observeCollectionRequest({
+          url: response.url,
+          phase: 'format-error',
+          detail: '课件响应超出捕获限制',
+        });
+        return;
+      }
+      let result: { body?: string; base64Encoded?: boolean } = {};
+      if (
+        stream &&
+        buffered &&
+        byteLength > 0 &&
+        byteLength === receivedBytes
+      ) {
+        // The buffered prefix belongs before dataReceived chunks, even when
+        // those events arrive before the streamResourceContent reply.
+        result = {
+          body: Buffer.concat(
+            [buffered, ...stream.chunks],
+            byteLength,
+          ).toString('utf8'),
+          base64Encoded: false,
+        };
+      } else if (canReadCache) {
+        result = await this.contents.debugger.sendCommand(
+          'Network.getResponseBody',
+          { requestId },
+        );
+      }
       if (result.body === undefined) {
         if (successful)
           this.lessonCollector?.observeCollectionRequest({
@@ -414,7 +510,6 @@ export class ElectronNetworkObserver {
           detail: '课件响应不是文本格式',
         });
 
-      const request = this.#cdpRequests.get(requestId);
       if (!result.base64Encoded) {
         await this.lessonCollector?.observeHttp({
           url: response.url,
@@ -460,7 +555,6 @@ export class ElectronNetworkObserver {
           detail: '课件响应读取失败，请刷新课堂重试',
         });
       if (!this.#deepCapture) return;
-      const request = this.#cdpRequests.get(requestId);
       this.recorder.addHttp({
         source: 'browser',
         phase: 'body',
@@ -489,8 +583,15 @@ export class ElectronNetworkObserver {
       this.contents.debugger.attach('1.3');
       const profile = this.recorder.captureProfile;
       await this.contents.debugger.sendCommand('Network.enable', {
-        maxTotalBufferSize: profile.totalBufferLimitBytes,
-        maxResourceBufferSize: profile.resourceBufferLimitBytes,
+        maxTotalBufferSize: this.lessonCollector
+          ? Math.max(profile.totalBufferLimitBytes, LESSON_TOTAL_BUFFER_LIMIT)
+          : profile.totalBufferLimitBytes,
+        maxResourceBufferSize: this.lessonCollector
+          ? Math.max(
+              profile.resourceBufferLimitBytes,
+              LESSON_RESOURCE_BUFFER_LIMIT,
+            )
+          : profile.resourceBufferLimitBytes,
         maxPostDataSize: profile.postDataLimitBytes,
       });
       this.#deepCaptureError = null;
@@ -508,8 +609,12 @@ export class ElectronNetworkObserver {
   }
 }
 
-function isPresentationResponseUrl(value: string): boolean {
-  return value.includes('presentation') && value.includes('fetch');
+function isLessonDataResponseUrl(value: string): boolean {
+  const pathname = URL.parse(value)?.pathname ?? '';
+  return (
+    (pathname.includes('presentation') && pathname.includes('fetch')) ||
+    isClassroomReportResponse(pathname)
+  );
 }
 
 function isClassroomReportUrl(value: string): boolean {
@@ -530,13 +635,10 @@ function isProblemSubmissionResponseUrl(value: string): boolean {
 
 function isCapturableResponse(
   response: CdpResponseMetadata,
-  encodedDataLength: number,
-  resourceBufferLimitBytes: number,
   captureBinaryBodies: boolean,
 ): boolean {
   return (
     ['XHR', 'Fetch'].includes(response.resourceType) &&
-    encodedDataLength <= resourceBufferLimitBytes &&
     (captureBinaryBodies || /json|text|javascript|xml/i.test(response.mimeType))
   );
 }

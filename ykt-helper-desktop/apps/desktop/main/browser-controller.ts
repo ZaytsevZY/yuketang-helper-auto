@@ -110,10 +110,15 @@ export class BrowserController {
       status === 'ended'
         ? `/m/v2/lesson/student/${encodeURIComponent(lessonId)}/overview`
         : `/lesson/fullscreen/v3/${encodeURIComponent(lessonId)}`;
-    const url = new URL(pathname, target.startUrl).toString();
-    const existing = this.#tabs.find(
-      (tab) => tab.view.webContents.getURL() === url,
-    );
+    const url = new URL(pathname, target.startUrl);
+    const existing = [this.activeTab(), ...this.#tabs].find((tab) => {
+      const current = URL.parse(tab.view.webContents.getURL());
+      return (
+        current?.origin === url.origin &&
+        (current.pathname === pathname ||
+          (status !== 'ended' && current.pathname.startsWith(`${pathname}/`)))
+      );
+    });
     if (existing) {
       this.activateTab(existing.id);
       existing.view.webContents.reload();
@@ -122,7 +127,7 @@ export class BrowserController {
 
     const tab = this.createTab(environment);
     this.activateTab(tab.id);
-    await this.loadUrl(tab, url);
+    await this.loadUrl(tab, url.toString());
   }
 
   back(): void {

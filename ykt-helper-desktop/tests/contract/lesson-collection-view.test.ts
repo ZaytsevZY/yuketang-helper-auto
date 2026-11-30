@@ -17,8 +17,14 @@ afterEach(() => {
   window.yuketang = oldApi;
 });
 
-it('shows collection progress instead of asking a connected user to reconnect', async () => {
+it.each([BrowserEnvironment.Pro, BrowserEnvironment.Changjiang])(
+  'keeps the selected classroom and displays collection progress in %s',
+  verifyCollectionProgress,
+);
+
+async function verifyCollectionProgress(targetEnvironment: BrowserEnvironment) {
   const page = ref('problems');
+  const environment = ref<BrowserEnvironment>(BrowserEnvironment.Pro);
   let listener!: (status: LessonCollectionStatus) => void;
   let status: LessonCollectionStatus | null = null;
   const progress = (
@@ -26,7 +32,7 @@ it('shows collection progress instead of asking a connected user to reconnect', 
     extra: Partial<LessonCollectionStatus> = {},
   ) => ({
     lessonId: 'lesson-1',
-    environment: BrowserEnvironment.Pro,
+    environment: targetEnvironment,
     phase,
     startedAt: Date.now(),
     updatedAt: Date.now(),
@@ -50,13 +56,17 @@ it('shows collection progress instead of asking a connected user to reconnect', 
     })),
     listAiProfiles: vi.fn(async () => []),
     getUser: vi.fn(async () => null),
-    listLessons: vi.fn(async () => [
-      { id: 'lesson-1', title: 'Test', status: 'active' },
-    ]),
+    listLessons: vi.fn(async () =>
+      environment.value === BrowserEnvironment.Pro
+        ? [{ id: 'lesson-1', title: 'Test', status: 'active' }]
+        : [{ id: 'other-lesson', title: 'Other', status: 'active' }],
+    ),
     getNetworkSnapshot: vi.fn(async () => ({ entries: [] })),
     listProblems: vi.fn(async () => []),
     listPresentations: vi.fn(async () => []),
     connectLesson: vi.fn(async () => {
+      environment.value = targetEnvironment;
+      await nextTick();
       status = progress('waiting');
       listener(status);
     }),
@@ -67,7 +77,7 @@ it('shows collection progress instead of asking a connected user to reconnect', 
     render: () =>
       h(AssistantPanel, {
         page: page.value as 'classroom',
-        environment: BrowserEnvironment.Pro,
+        environment: environment.value,
         collapsed: false,
         runtime: undefined,
         browserUrl: undefined,
@@ -86,6 +96,13 @@ it('shows collection progress instead of asking a connected user to reconnect', 
   await vi.waitFor(() => expect(connect.disabled).toBe(false));
   connect.click();
   await vi.waitFor(() => expect(host.textContent).toContain('已打开官方课堂'));
+  expect(window.yuketang.connectLesson).toHaveBeenCalledWith(
+    BrowserEnvironment.Pro,
+    'lesson-1',
+  );
+  expect(window.yuketang.listPresentations).toHaveBeenLastCalledWith(
+    'lesson-1',
+  );
   page.value = 'problems';
   await nextTick();
   expect(host.textContent).not.toContain('先在“课堂”页连接课堂');
@@ -112,4 +129,4 @@ it('shows collection progress instead of asking a connected user to reconnect', 
   );
   await nextTick();
   expect(host.textContent).not.toContain('wrong lesson');
-});
+}

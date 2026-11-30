@@ -103,6 +103,31 @@ class FakeView {
 vi.doMock('electron', () => ({ WebContentsView: FakeView }));
 
 describe('embedded browser tabs', () => {
+  it('reuses the lesson tab after the official page navigates to a slide', async () => {
+    const { BrowserController } =
+      await import('../../apps/desktop/main/browser-controller.js');
+    const window = {
+      contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
+      getContentBounds: () => ({ width: 1180, height: 800 }),
+      on: vi.fn(),
+    };
+    const controller = new BrowserController(window as never, vi.fn());
+    await controller.navigate(
+      'https://changjiang.yuketang.cn/lesson/fullscreen/v3/70/ppt/3',
+    );
+    await controller.openLesson(BrowserEnvironment.Changjiang, '7');
+    const lessonTabId = controller.getState().activeTabId;
+    await controller.navigate(
+      'https://changjiang.yuketang.cn/lesson/fullscreen/v3/7/ppt/14',
+    );
+
+    await controller.openLesson(BrowserEnvironment.Changjiang, '7');
+
+    const state = controller.getState();
+    expect(state.tabs).toHaveLength(2);
+    expect(state.activeTabId).toBe(lessonTabId);
+  });
+
   it('keeps the opener when Yuketang creates a new page', async () => {
     const { BrowserController } =
       await import('../../apps/desktop/main/browser-controller.js');
