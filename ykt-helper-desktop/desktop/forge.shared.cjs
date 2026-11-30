@@ -1,3 +1,4 @@
+const { rename } = require('node:fs/promises');
 const path = require('node:path');
 
 function packagerConfig() {
@@ -22,4 +23,25 @@ function checkTarget(expected, platform, arch) {
     throw new Error(`不支持 ${platform}/${arch} 打包。`);
 }
 
-module.exports = { packagerConfig, checkTarget };
+async function nameReleaseArtifacts(makeResults, platformName, suffixes) {
+  for (const result of makeResults) {
+    const baseName = `Yuketang-Helper-v${result.packageJSON.version}-${platformName}-${result.arch}`;
+    result.artifacts = await Promise.all(
+      result.artifacts.map(async (artifact) => {
+        const extension = path.extname(artifact);
+        const suffix = suffixes[extension];
+        if (suffix === undefined) return artifact;
+
+        const namedArtifact = path.join(
+          path.dirname(artifact),
+          `${baseName}${suffix}${extension}`,
+        );
+        if (artifact !== namedArtifact) await rename(artifact, namedArtifact);
+        return namedArtifact;
+      }),
+    );
+  }
+  return makeResults;
+}
+
+module.exports = { packagerConfig, checkTarget, nameReleaseArtifacts };

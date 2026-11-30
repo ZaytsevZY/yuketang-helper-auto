@@ -48,6 +48,79 @@ describe('platform-specific desktop packaging', () => {
     ).toBe(true);
   });
 
+  it('names download artifacts using the package version and target architecture', async () => {
+    const outputRoot = await mkdtemp(join(tmpdir(), 'ykt-artifacts-'));
+    const version = '2.4.0-preview.1';
+    const prefix = `Yuketang-Helper-v${version}`;
+    const cases = [
+      {
+        config: winConfig({}),
+        platform: 'win32',
+        arch: 'x64',
+        files: {
+          'Setup.exe': `${prefix}-Windows-x64-Setup.exe`,
+          RELEASES: 'RELEASES',
+          'app-full.nupkg': 'app-full.nupkg',
+        },
+      },
+      {
+        config: winConfig({ YKT_PORTABLE: '1' }),
+        platform: 'win32',
+        arch: 'x64',
+        files: { 'package.zip': `${prefix}-Windows-x64-Portable.zip` },
+      },
+      {
+        config: macConfig({}),
+        platform: 'darwin',
+        arch: 'arm64',
+        files: {
+          'package.dmg': `${prefix}-macOS-arm64-Local.dmg`,
+          'package.zip': `${prefix}-macOS-arm64-Local.zip`,
+        },
+      },
+      {
+        config: macConfig({
+          YKT_MAC_RELEASE: '1',
+          YKT_MAC_SIGN_IDENTITY: 'Developer ID Application: Test',
+          YKT_MAC_NOTARY_PROFILE: 'test-profile',
+        }),
+        platform: 'darwin',
+        arch: 'x64',
+        files: {
+          'package.dmg': `${prefix}-macOS-x64.dmg`,
+          'package.zip': `${prefix}-macOS-x64.zip`,
+        },
+      },
+    ];
+
+    try {
+      for (const [index, { config, platform, arch, files }] of cases.entries()) {
+        const directory = join(outputRoot, String(index));
+        await mkdir(directory);
+        const entries = Object.entries(files);
+        const artifacts = entries.map(([filename]) => join(directory, filename));
+        for (const artifact of artifacts) await writeFile(artifact, artifact);
+
+        const [result] = await config.hooks.postMake({}, [
+          { platform, arch, packageJSON: { version }, artifacts },
+        ]);
+        expect(result.artifacts).toEqual(
+          entries.map(([, filename]) => join(directory, filename)),
+        );
+        expect((await readdir(directory)).sort()).toEqual(
+          entries.map(([, filename]) => filename).sort(),
+        );
+        for (const [original, named] of entries) {
+          expect(await readFile(join(directory, named), 'utf8')).toBe(
+            join(directory, original),
+          );
+        }
+      }
+    } finally {
+      await rm(outputRoot, { recursive: true, force: true });
+    }
+  });
+
   it('requires real signing and notarization credentials for release and fails on signing errors', () => {
     for (const env of [
       { YKT_MAC_RELEASE: '1' },

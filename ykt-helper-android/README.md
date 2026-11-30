@@ -50,8 +50,9 @@
 ./gradlew connectedDebugAndroidTest
 ```
 
-- 可直接安装的开发 APK：`app/build/outputs/apk/debug/app-debug.apk`
-- 正式构建：`app/build/outputs/apk/release/app-release-unsigned.apk`，发布前使用项目自己的长期签名。
+- 开发 APK 位于 `app/build/outputs/apk/debug/`，文件名形如 `Yuketang-Helper-v0.3.8-Android-universal-debug.apk`，可直接安装。
+- 发行构建位于 `app/build/outputs/apk/release/`，当前未签名产物形如 `Yuketang-Helper-v0.3.8-Android-universal-release-unsigned.apk`。发布前请使用项目自己的长期证书签名。
+- 文件名使用 Gradle 中的 `versionName`。通用包使用 `universal`，按 ABI 拆分的包使用对应的架构名。 使用 `verificationApplicationId` 构建的 APK 会在包型中加上 `verification`。
 - CI：仓库 `.github/workflows/android.yml` 构建 APK 并保留测试/lint 报告，不上传商店或创建 Release。
 - 详细验证记录与尚未验证部分见 [TESTING.md](TESTING.md)。真实账号登录、真实课堂协议及指定模型服务需要真实环境验收；模拟服务通过不等于所有学校与机型均已验证。
 

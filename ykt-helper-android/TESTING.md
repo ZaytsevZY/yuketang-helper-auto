@@ -63,7 +63,7 @@ API 36 设备测试验证：
 - 旋转及表单草稿：自动化测试通过；未锁死屏幕方向。
 - 官方标准雨课堂登录页：加载成功，登录卡片完整可见；未执行账号认证。
 
-构建产物与报告：
+以下是本次验证的产物与报告。当前 APK 文件名见[构建说明](README.md#构建与验证)。
 
 - `app/build/outputs/apk/debug/app-debug.apk`
 - `app/build/outputs/apk/release/app-release-unsigned.apk`

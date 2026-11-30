@@ -1,5 +1,9 @@
 const path = require('node:path');
-const { packagerConfig, checkTarget } = require('./forge.shared.cjs');
+const {
+  packagerConfig,
+  checkTarget,
+  nameReleaseArtifacts,
+} = require('./forge.shared.cjs');
 
 function createConfig(env = process.env) {
   const release = env.YKT_MAC_RELEASE === '1';
@@ -42,6 +46,13 @@ function createConfig(env = process.env) {
       ...(release ? { osxNotarize: { keychainProfile } } : {}),
     },
     hooks: {
+      postMake: async (_config, results) => {
+        const suffix = release ? '' : '-Local';
+        return nameReleaseArtifacts(results, 'macOS', {
+          '.dmg': suffix,
+          '.zip': suffix,
+        });
+      },
       generateAssets: async (_config, platform, arch) => {
         checkTarget('darwin', platform, arch);
         if (process.platform !== 'darwin')

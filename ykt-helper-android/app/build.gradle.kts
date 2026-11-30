@@ -1,13 +1,17 @@
+import com.android.build.api.variant.FilterConfiguration.FilterType
+
 plugins {
     id("com.android.application")
 }
+
+val verificationApplicationId = providers.gradleProperty("verificationApplicationId")
 
 android {
     namespace = "com.zaytsev.yuketanghelper"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = providers.gradleProperty("verificationApplicationId").orElse("com.zaytsev.yuketanghelper").get()
+        applicationId = verificationApplicationId.orElse("com.zaytsev.yuketanghelper").get()
         minSdk = 23
         targetSdk = 36
         versionCode = 14
@@ -28,6 +32,24 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val buildType = android.buildTypes.getByName(checkNotNull(variant.buildType))
+        val variantName = if (verificationApplicationId.isPresent) "${variant.name}-verification" else variant.name
+        val packageType = if (buildType.signingConfig == null) "$variantName-unsigned" else variantName
+        for (output in variant.outputs) {
+            val architecture = output.filters.singleOrNull { it.filterType == FilterType.ABI }
+                ?.identifier ?: "universal"
+            val otherFilters = output.filters.filter { it.filterType != FilterType.ABI }
+                .map { it.identifier }
+            val target = (listOf(architecture) + otherFilters).joinToString("-")
+            output.outputFileName.set(output.versionName.map { version ->
+                "Yuketang-Helper-v$version-Android-$target-$packageType.apk"
+            })
+        }
     }
 }
 

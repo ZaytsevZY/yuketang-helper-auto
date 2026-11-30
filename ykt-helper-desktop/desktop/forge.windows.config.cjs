@@ -1,6 +1,10 @@
 const { copyFile, readdir, rm, writeFile } = require('node:fs/promises');
 const path = require('node:path');
-const { packagerConfig, checkTarget } = require('./forge.shared.cjs');
+const {
+  packagerConfig,
+  checkTarget,
+  nameReleaseArtifacts,
+} = require('./forge.shared.cjs');
 
 function createConfig(env = process.env) {
   const portable = env.YKT_PORTABLE === '1';
@@ -18,6 +22,12 @@ function createConfig(env = process.env) {
     hooks: {
       generateAssets: async (_config, platform, arch) =>
         checkTarget('win32', platform, arch),
+      postMake: async (_config, results) =>
+        nameReleaseArtifacts(
+          results,
+          'Windows',
+          portable ? { '.zip': '-Portable' } : { '.exe': '-Setup' },
+        ),
       postPackage: async (_config, result) => {
         checkTarget('win32', result.platform, result.arch);
         for (const outputPath of result.outputPaths) {
