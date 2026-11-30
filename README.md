@@ -31,17 +31,21 @@
 
 ### 电脑版 · Windows / macOS
 
-从发行页下载对应系统的安装包。打开应用后选择雨课堂服务器并登录，再在「课堂」里选择课程，点击「连接所选课堂」。
+按系统和处理器选择 v2.0.0-preview 的下载包。Windows ZIP 解压后运行 `YuketangHelper.exe`。打开应用后选择雨课堂服务器并登录，再在「课堂」里选择课程，点击「连接所选课堂」。
 
-[下载桌面版](https://github.com/ZaytsevZY/yuketang-helper-auto/releases/tag/v2.0.0-preview) · [桌面端文档](./ykt-helper-desktop/README.md)
+- [Windows x64 安装版（EXE）](https://github.com/ZaytsevZY/yuketang-helper-auto/releases/download/v2.0.0-preview/Yuketang-Helper-v2.0.0-preview-Windows-x64-Setup.exe)
+- [Windows x64 解压版（ZIP）](https://github.com/ZaytsevZY/yuketang-helper-auto/releases/download/v2.0.0-preview/Yuketang-Helper-v2.0.0-preview-Windows-x64-Archive.zip)
+- [macOS Apple 芯片版（arm64，DMG）](https://github.com/ZaytsevZY/yuketang-helper-auto/releases/download/v2.0.0-preview/Yuketang-Helper-v2.0.0-preview-macOS-arm64.dmg)
+
+[桌面版发行说明](https://github.com/ZaytsevZY/yuketang-helper-auto/releases/tag/v2.0.0-preview) · [桌面端文档](./ykt-helper-desktop/README.md)
 
 <img src="./static/desktop/7.png" alt="电脑版的雨课堂登录页面和课堂列表" width="720">
 
 ### 手机版 · Android
 
-按构建说明生成并安装 APK。在手机上打开应用，点击「打开雨课堂登录」。登录后回到「课堂」选课，就可以查看题目和课件。
+适用于 Android 6.0 及以上。下载安装 APK 后打开应用，点击「打开雨课堂登录」。登录后回到「课堂」选课，就可以查看题目和课件。
 
-[Android 构建说明](./ykt-helper-android/README.md#构建与验证) · [手机版使用说明](./ykt-helper-android/README.md#使用)
+[下载 Android v0.3.8 APK](https://github.com/ZaytsevZY/yuketang-helper-auto/releases/download/android-v0.3.8/Yuketang-Helper-v0.3.8-Android-universal-debug.apk) · [预发行说明](https://github.com/ZaytsevZY/yuketang-helper-auto/releases/tag/android-v0.3.8) · [手机版使用说明](./ykt-helper-android/README.md#使用) · [源码构建说明](./ykt-helper-android/README.md#构建与验证)
 
 <img src="./static/android/problem-details.png" alt="Android 版课堂题目、课件页码和已提交的答案" width="300">
 
