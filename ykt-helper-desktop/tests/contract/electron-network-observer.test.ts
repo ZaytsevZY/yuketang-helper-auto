@@ -7,6 +7,128 @@ import { ElectronNetworkObserver } from '../../apps/desktop/main/electron-networ
 import { DevelopmentNetworkRecorder } from '../../apps/desktop/main/development-network-recorder.js';
 
 describe('Electron classroom network observer', () => {
+  it('collects large PPT responses from streamed bytes with safe capture settings', async () => {
+    const collector = new BrowserLessonCollector();
+    const onObservation = vi.fn();
+    collector.watchLesson('changjiang', 'lesson-1', 'deck-1', onObservation);
+    const contents = new FakeContents();
+    const observer = new ElectronNetworkObserver(
+      contents as never,
+      new NetworkRecorder(),
+      vi.fn(),
+      collector,
+      false,
+    );
+    await observer.start();
+    const stream = Promise.withResolvers<{ bufferedData: string }>();
+    const sendCommand = vi.spyOn(contents.debugger, 'sendCommand');
+    sendCommand.mockReturnValueOnce(stream.promise);
+    const requestId = 'large-ppt';
+    const url =
+      'https://changjiang.yuketang.cn/api/v3/lesson/presentation/fetch?presentation_id=deck-1';
+    const emit = (method: string, params: object) =>
+      contents.debugger.emit('message', {}, `Network.${method}`, {
+        requestId,
+        ...params,
+      });
+    emit('requestWillBeSent', { request: { url } });
+    expect(sendCommand).toHaveBeenCalledWith('Network.streamResourceContent', {
+      requestId,
+    });
+    emit('responseReceived', {
+      type: 'Fetch',
+      response: { url, status: 200, mimeType: 'application/json' },
+    });
+
+    const prefix = Buffer.from('{"data":{"id":"deck-1","extra":"');
+    const rest = Buffer.from(
+      'x'.repeat(3 * 1024 * 1024) +
+        '","slides":[{"id":"课件","problem":{"id":"p1","type":1}}]}}',
+    );
+    const split = rest.indexOf('课') + 1;
+    emit('dataReceived', { dataLength: prefix.length });
+    for (const chunk of [rest.subarray(0, split), rest.subarray(split)]) {
+      emit('dataReceived', {
+        data: chunk.toString('base64'),
+        dataLength: chunk.length,
+      });
+    }
+    emit('loadingFinished', { encodedDataLength: 1024 });
+    stream.resolve({ bufferedData: prefix.toString('base64') });
+
+    await vi.waitFor(() =>
+      expect(collector.getCollectionStatus('lesson-1')).toMatchObject({
+        phase: 'ready',
+        slideCount: 1,
+        problemCount: 1,
+      }),
+    );
+    expect(onObservation).toHaveBeenCalledWith({
+      type: 'presentation',
+      presentation: expect.objectContaining({
+        id: 'deck-1',
+        slides: [expect.objectContaining({ id: '课件' })],
+      }),
+    });
+    expect(sendCommand).not.toHaveBeenCalledWith('Network.getResponseBody', {
+      requestId,
+    });
+  });
+
+  it('falls back to the lesson buffer when the stream is missing bytes', async () => {
+    const collector = new BrowserLessonCollector();
+    collector.watchLesson('changjiang', 'lesson-1', 'deck-1', vi.fn());
+    const contents = new FakeContents();
+    const observer = new ElectronNetworkObserver(
+      contents as never,
+      new NetworkRecorder(),
+      vi.fn(),
+      collector,
+      false,
+    );
+    await observer.start();
+    contents.debugger.responseBody = JSON.stringify({
+      data: {
+        slides: [{ id: 's1' }, { id: 's2' }],
+        extra: 'x'.repeat(3 * 1024 * 1024),
+      },
+    });
+    vi.spyOn(contents.debugger, 'sendCommand').mockResolvedValueOnce({
+      bufferedData: '',
+    });
+    contents.debugger.emit('message', {}, 'Network.responseReceived', {
+      requestId: 'fast-ppt',
+      type: 'Fetch',
+      response: {
+        url: 'https://changjiang.yuketang.cn/api/v3/lesson/presentation/fetch?presentation_id=deck-1',
+        status: 200,
+        mimeType: 'application/json',
+      },
+    });
+    const suffix = Buffer.from('{"data":{"slides":[{"id":"incomplete"}]}}');
+    contents.debugger.emit('message', {}, 'Network.dataReceived', {
+      requestId: 'fast-ppt',
+      dataLength:
+        Buffer.byteLength(contents.debugger.responseBody) - suffix.length,
+    });
+    contents.debugger.emit('message', {}, 'Network.dataReceived', {
+      requestId: 'fast-ppt',
+      dataLength: suffix.length,
+      data: suffix.toString('base64'),
+    });
+    contents.debugger.emit('message', {}, 'Network.loadingFinished', {
+      requestId: 'fast-ppt',
+      encodedDataLength: 1024,
+    });
+
+    await vi.waitFor(() =>
+      expect(collector.getCollectionStatus('lesson-1')).toMatchObject({
+        phase: 'ready',
+        slideCount: 2,
+      }),
+    );
+  });
+
   it('streams actual PPT transfer stages and failures without deep capture', async () => {
     const collector = new BrowserLessonCollector();
     const stages: string[] = [];
@@ -277,6 +399,7 @@ describe('Electron classroom network observer', () => {
 class FakeDebugger extends EventEmitter {
   responseBody = '';
   #attached = false;
+  #resourceBufferSize = 0;
 
   isAttached(): boolean {
     return this.#attached;
@@ -290,7 +413,19 @@ class FakeDebugger extends EventEmitter {
     this.#attached = false;
   }
 
-  async sendCommand(method: string): Promise<unknown> {
+  async sendCommand(
+    method: string,
+    params?: { maxResourceBufferSize?: number },
+  ): Promise<unknown> {
+    if (method === 'Network.enable') {
+      this.#resourceBufferSize = params?.maxResourceBufferSize ?? 0;
+    }
+    if (
+      method === 'Network.getResponseBody' &&
+      Buffer.byteLength(this.responseBody) > this.#resourceBufferSize
+    ) {
+      throw new Error('Request content was evicted from inspector cache');
+    }
     return method === 'Network.getResponseBody'
       ? { body: this.responseBody, base64Encoded: false }
       : {};
