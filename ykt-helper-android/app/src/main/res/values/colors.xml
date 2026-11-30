@@ -1,0 +1,13 @@
+<resources>
+    <color name="brand_blue">#2D527A</color>
+    <color name="brand_blue_dark">#203F60</color>
+    <color name="assistant_background">#BECEE2</color>
+    <color name="assistant_chrome">#DAE4F1</color>
+    <color name="assistant_border">#5B7EA6</color>
+    <color name="browser_chrome">#F2F4F7</color>
+    <color name="surface">#F1F5FA</color>
+    <color name="surface_variant">#E4EDF6</color>
+    <color name="outline">#C1D0DF</color>
+    <color name="text_primary">#20344A</color>
+    <color name="text_secondary">#4B6178</color>
+</resources>
