@@ -225,6 +225,7 @@ const logs = ref<readonly LogRow[]>([]);
 const noticeToasts = ref<readonly NoticeToast[]>([]);
 const entries = ref<NetworkEntry[]>([]);
 const collectingLessonId = ref('');
+const connectingLesson = ref(false);
 const collectionStatus = ref<LessonCollectionStatus | null>(null);
 const collectionNow = ref(Date.now());
 const currentCollectionStatus = computed(() => {
@@ -310,6 +311,7 @@ const slideSelectionTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let automationTimer: ReturnType<typeof setInterval> | undefined;
 let automationRunning = false;
 let lessonDataVersion = 0;
+let lessonSelectionVersion = 0;
 let lastAutoJoinAt = 0;
 let nextNoticeToastId = 1;
 let nextAiChatMessageId = 1;
@@ -326,7 +328,9 @@ function lessonDisplayName(lesson: Lesson): string {
 const selectedLessonLabel = computed(() =>
   selectedLesson.value
     ? `${lessonDisplayName(selectedLesson.value)} · ID：${selectedLesson.value.id}`
-    : '未选择课堂',
+    : selectedLessonId.value
+      ? `课堂 ${selectedLessonId.value}`
+      : '未选择课堂',
 );
 
 const selectedProblem = computed(() =>
@@ -562,7 +566,7 @@ watch(
   () => props.environment,
   async () => {
     assignmentAiContext.value = null;
-    selectedLessonId.value = '';
+    if (!connectingLesson.value) selectedLessonId.value = '';
     collectingLessonId.value = '';
     collectionStatus.value = null;
     aiSlideContextId.value = '';
@@ -632,6 +636,7 @@ watch(selectedSlideId, () => {
 });
 
 async function loadWorkspace(): Promise<void> {
+  const environment = props.environment;
   clearMessages();
   const failed: string[] = [];
   const [
@@ -643,10 +648,11 @@ async function loadWorkspace(): Promise<void> {
   ] = await Promise.allSettled([
     window.yuketang.getSettings(),
     window.yuketang.listAiProfiles(),
-    window.yuketang.getUser(props.environment),
+    window.yuketang.getUser(environment),
     window.yuketang.listLessons(),
     window.yuketang.getNetworkSnapshot(),
   ]);
+  if (props.environment !== environment) return;
 
   if (settingsResult.status === 'fulfilled') {
     applySettings(settingsResult.value);
@@ -657,7 +663,7 @@ async function loadWorkspace(): Promise<void> {
   else failed.push('用户信息');
   if (lessonResult.status === 'fulfilled') {
     lessons.value = lessonResult.value;
-    if (!selectedLessonId.value) {
+    if (!selectedLessonId.value && !connectingLesson.value) {
       selectedLessonId.value = chooseClassroom(
         lessonResult.value,
         props.browserUrl,
@@ -691,11 +697,13 @@ async function refreshClassroom(): Promise<void> {
       return;
     user.value = nextUser;
     lessons.value = nextLessons;
-    selectedLessonId.value = chooseClassroom(
-      nextLessons,
-      browserUrl,
-      selectedLessonId.value,
-    );
+    if (!connectingLesson.value) {
+      selectedLessonId.value = chooseClassroom(
+        nextLessons,
+        browserUrl,
+        selectedLessonId.value,
+      );
+    }
     if (selectedLessonId.value) await loadLessonData();
     else {
       presentations.value = [];
@@ -718,19 +726,31 @@ async function refreshClassroom(): Promise<void> {
 }
 
 async function connectLesson(): Promise<void> {
-  if (!selectedLessonId.value) return;
-  await run('connect', async () => {
-    await window.yuketang.connectLesson(
-      props.environment,
-      selectedLessonId.value,
-    );
-    connectedLessonIds.clear();
-    connectedLessonIds.add(selectedLessonId.value);
-    configurationChannel?.postMessage({ kind: 'connected-lesson', id: selectedLessonId.value, environment: props.environment });
-    collectingLessonId.value = selectedLessonId.value;
-    infoMessage.value = '已打开官方课堂，正在收集题目与课件';
-    await loadLessonData();
-  });
+  const lessonId = selectedLessonId.value;
+  if (!lessonId || connectingLesson.value) return;
+  const environment = props.environment;
+  const selectionVersion = lessonSelectionVersion;
+  connectingLesson.value = true;
+  try {
+    await run('connect', async () => {
+      await window.yuketang.connectLesson(environment, lessonId);
+      connectedLessonIds.clear();
+      connectedLessonIds.add(lessonId);
+      configurationChannel?.postMessage({
+        kind: 'connected-lesson',
+        id: lessonId,
+        environment: props.environment,
+      });
+      if (selectionVersion !== lessonSelectionVersion) return;
+      // Opening the official tab can change the browser's environment mid-call.
+      selectedLessonId.value = lessonId;
+      collectingLessonId.value = lessonId;
+      infoMessage.value = '已打开官方课堂，正在收集题目与课件';
+      await loadLessonData();
+    });
+  } finally {
+    connectingLesson.value = false;
+  }
 }
 
 async function loadLessonData(): Promise<void> {
@@ -819,6 +839,7 @@ function markSubmittedProblem(
 }
 
 function setLesson(id: string): void {
+  lessonSelectionVersion++;
   selectedLessonId.value = id;
   selectedPresentationId.value = '';
   selectedSlideId.value = '';
@@ -2264,10 +2285,10 @@ function clamp(value: number, min: number, max: number): number {
           <button
             type="button"
             class="primary-button full-width"
-            :disabled="!selectedLessonId || busy === 'connect'"
+            :disabled="!selectedLessonId || connectingLesson"
             @click="connectLesson"
           >
-            {{ busy === 'connect' ? '正在连接' : '连接所选课堂' }}
+            {{ connectingLesson ? '正在连接' : '连接所选课堂' }}
           </button>
 
           <div class="section-divider">
