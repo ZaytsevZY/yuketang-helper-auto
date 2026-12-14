@@ -7,6 +7,94 @@ import { ElectronNetworkObserver } from '../../apps/desktop/main/electron-networ
 import { DevelopmentNetworkRecorder } from '../../apps/desktop/main/development-network-recorder.js';
 
 describe('Electron classroom network observer', () => {
+  it.each([false, true])(
+    'collects a PPT response larger than 2 MiB with deep capture %s',
+    async (deepCapture) => {
+      const collector = new BrowserLessonCollector();
+      const received = vi.fn();
+      collector.watchLesson('standard', 'lesson-1', 'deck-1', received);
+      const contents = new FakeContents();
+      const commands = vi.spyOn(contents.debugger, 'sendCommand');
+      const recorder = new NetworkRecorder();
+      const observer = new ElectronNetworkObserver(
+        contents as never,
+        recorder,
+        vi.fn(),
+        collector,
+        false,
+      );
+      await observer.start();
+      await observer.setDeepCapture(deepCapture);
+      const url =
+        'https://www.yuketang.cn/api/v3/lesson/presentation/fetch?presentation_id=deck-1';
+      const body = JSON.stringify({
+        data: { slides: [{ id: 's1' }], notes: 'x'.repeat(3 * 1024 * 1024) },
+      });
+      contents.debugger.responseBody = body;
+      const emit = (method: string, params: object) =>
+        contents.debugger.emit('message', {}, `Network.${method}`, {
+          requestId: 'large-ppt',
+          ...params,
+        });
+      emit('requestWillBeSent', { request: { method: 'GET', url } });
+      emit('responseReceived', {
+        type: 'XHR',
+        response: { url, status: 200, mimeType: 'application/json' },
+      });
+      emit('dataReceived', { dataLength: Buffer.byteLength(body) });
+      emit('loadingFinished', { encodedDataLength: Buffer.byteLength(body) });
+
+      await vi.waitFor(() =>
+        expect(collector.getCollectionStatus('lesson-1')).toMatchObject({
+          phase: 'ready',
+          slideCount: 1,
+        }),
+      );
+      expect(commands).toHaveBeenCalledWith(
+        'Network.enable',
+        expect.objectContaining({
+          maxResourceBufferSize: expect.any(Number),
+          maxTotalBufferSize: expect.any(Number),
+        }),
+      );
+      const buffer = commands.mock.calls[0]?.[1] as {
+        maxResourceBufferSize: number;
+        maxTotalBufferSize: number;
+      };
+      expect(buffer.maxResourceBufferSize).toBeGreaterThan(
+        Buffer.byteLength(body),
+      );
+      expect(buffer.maxTotalBufferSize).toBeGreaterThan(
+        buffer.maxResourceBufferSize,
+      );
+      expect(received).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'presentation' }),
+      );
+      if (deepCapture) {
+        expect(recorder.entries).toContainEqual(
+          expect.objectContaining({ phase: 'body', body: null }),
+        );
+      } else {
+        expect(recorder.entries).toHaveLength(0);
+      }
+
+      commands.mockClear();
+      emit('requestWillBeSent', { request: { method: 'GET', url } });
+      emit('responseReceived', {
+        type: 'XHR',
+        response: { url, status: 200, mimeType: 'application/json' },
+      });
+      // A compressed response can occupy more buffer space than its wire size.
+      emit('dataReceived', { dataLength: buffer.maxResourceBufferSize + 1 });
+      emit('loadingFinished', { encodedDataLength: 1024 });
+      expect(collector.getCollectionStatus('lesson-1')).toMatchObject({
+        phase: 'format-error',
+        detail: expect.stringContaining('读取上限'),
+      });
+      expect(commands).not.toHaveBeenCalled();
+    },
+  );
+
   it('streams actual PPT transfer stages and failures without deep capture', async () => {
     const collector = new BrowserLessonCollector();
     const stages: string[] = [];
@@ -290,7 +378,7 @@ class FakeDebugger extends EventEmitter {
     this.#attached = false;
   }
 
-  async sendCommand(method: string): Promise<unknown> {
+  async sendCommand(method: string, _params?: object): Promise<unknown> {
     return method === 'Network.getResponseBody'
       ? { body: this.responseBody, base64Encoded: false }
       : {};

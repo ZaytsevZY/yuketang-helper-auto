@@ -6,6 +6,11 @@ import {
   type NetworkRecorder,
 } from '@ykt/routing';
 
+import { environmentForUrl, isAllowedYuketangUrl } from './browser-policy.js';
+
+const LESSON_RESPONSE_LIMIT_BYTES = 16 * 1024 * 1024;
+const LESSON_BUFFER_LIMIT_BYTES = 64 * 1024 * 1024;
+
 interface RequestMetadata {
   method: string;
   url: string;
@@ -370,28 +375,50 @@ export class ElectronNetworkObserver {
     if (!response) return;
     const successful = response.status >= 200 && response.status < 300;
     const profile = this.recorder.captureProfile;
-    if (
-      !isCapturableResponse(
-        response,
-        encodedDataLength,
-        profile.resourceBufferLimitBytes,
-        profile.captureBinaryBodies,
-      )
-    ) {
+    const isPresentation =
+      isPresentationResponseUrl(response.url) ||
+      isClassroomReportUrl(response.url);
+    const neededByLessonCollector =
+      this.lessonCollector !== undefined &&
+      (isPresentation || isProblemSubmissionResponseUrl(response.url));
+    if (!this.#deepCapture && !neededByLessonCollector) return;
+
+    const resourceLimit =
+      successful &&
+      this.lessonCollector &&
+      isPresentation &&
+      isAllowedYuketangUrl(response.url) &&
+      environmentForUrl(response.url)
+        ? Math.max(
+            profile.resourceBufferLimitBytes,
+            LESSON_RESPONSE_LIMIT_BYTES,
+          )
+        : profile.resourceBufferLimitBytes;
+    const exceedsLimit = (bytes: number): boolean => {
+      if (bytes <= resourceLimit) return false;
       if (successful)
         this.lessonCollector?.observeCollectionRequest({
           url: response.url,
           phase: 'format-error',
-          detail: '课件响应超出捕获限制或不是可读取的文本',
+          detail: `课件响应超过 ${resourceLimit / (1024 * 1024)} MiB 的读取上限`,
+        });
+      return true;
+    };
+    if (!isCapturableResponse(response, profile.captureBinaryBodies)) {
+      if (successful)
+        this.lessonCollector?.observeCollectionRequest({
+          url: response.url,
+          phase: 'format-error',
+          detail: '课件响应不是可读取的文本',
         });
       return;
     }
-    const neededByLessonCollector =
-      this.lessonCollector !== undefined &&
-      (isPresentationResponseUrl(response.url) ||
-        isClassroomReportUrl(response.url) ||
-        isProblemSubmissionResponseUrl(response.url));
-    if (!this.#deepCapture && !neededByLessonCollector) return;
+    if (
+      exceedsLimit(
+        Math.max(encodedDataLength, this.#receivedBytes.get(requestId) ?? 0),
+      )
+    )
+      return;
 
     try {
       const result = (await this.contents.debugger.sendCommand(
@@ -407,6 +434,10 @@ export class ElectronNetworkObserver {
           });
         return;
       }
+      const bodyBytes = result.base64Encoded
+        ? Buffer.byteLength(result.body, 'base64')
+        : Buffer.byteLength(result.body);
+      if (exceedsLimit(bodyBytes)) return;
       if (successful && result.base64Encoded)
         this.lessonCollector?.observeCollectionRequest({
           url: response.url,
@@ -427,9 +458,6 @@ export class ElectronNetworkObserver {
           resourceType: response.resourceType,
         });
       }
-      const bodyBytes = result.base64Encoded
-        ? Buffer.byteLength(result.body, 'base64')
-        : Buffer.byteLength(result.body);
       if (this.#deepCapture) {
         this.recorder.addHttp({
           source: 'browser',
@@ -489,8 +517,15 @@ export class ElectronNetworkObserver {
       this.contents.debugger.attach('1.3');
       const profile = this.recorder.captureProfile;
       await this.contents.debugger.sendCommand('Network.enable', {
-        maxTotalBufferSize: profile.totalBufferLimitBytes,
-        maxResourceBufferSize: profile.resourceBufferLimitBytes,
+        maxTotalBufferSize: this.lessonCollector
+          ? Math.max(profile.totalBufferLimitBytes, LESSON_BUFFER_LIMIT_BYTES)
+          : profile.totalBufferLimitBytes,
+        maxResourceBufferSize: this.lessonCollector
+          ? Math.max(
+              profile.resourceBufferLimitBytes,
+              LESSON_RESPONSE_LIMIT_BYTES,
+            )
+          : profile.resourceBufferLimitBytes,
         maxPostDataSize: profile.postDataLimitBytes,
       });
       this.#deepCaptureError = null;
@@ -509,7 +544,12 @@ export class ElectronNetworkObserver {
 }
 
 function isPresentationResponseUrl(value: string): boolean {
-  return value.includes('presentation') && value.includes('fetch');
+  try {
+    const { pathname } = new URL(value);
+    return pathname.includes('presentation') && pathname.includes('fetch');
+  } catch {
+    return false;
+  }
 }
 
 function isClassroomReportUrl(value: string): boolean {
@@ -530,13 +570,10 @@ function isProblemSubmissionResponseUrl(value: string): boolean {
 
 function isCapturableResponse(
   response: CdpResponseMetadata,
-  encodedDataLength: number,
-  resourceBufferLimitBytes: number,
   captureBinaryBodies: boolean,
 ): boolean {
   return (
     ['XHR', 'Fetch'].includes(response.resourceType) &&
-    encodedDataLength <= resourceBufferLimitBytes &&
     (captureBinaryBodies || /json|text|javascript|xml/i.test(response.mimeType))
   );
 }
