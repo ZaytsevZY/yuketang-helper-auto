@@ -8,6 +8,7 @@ import {
   type LessonSocket,
 } from './active/lesson-websocket.js';
 import { SessionManager } from './active/session-manager.js';
+import { BrowserLessonCollector } from './active/browser-lesson-collector.js';
 import { NetworkRecorder } from './recorder.js';
 
 describe('M4 active routing', () => {
@@ -233,6 +234,47 @@ describe('M4 active routing', () => {
     expect(JSON.stringify(recorder.entries[0])).not.toContain(
       'response-secret',
     );
+  });
+
+  it('does not replay an early deck from another lesson', async () => {
+    const collector = new BrowserLessonCollector();
+    await collector.observeHttp({
+      url: 'https://www.yuketang.cn/api/v3/lesson/current?lesson_id=other',
+      statusCode: 200,
+      body: JSON.stringify({
+        data: { current: { id: 'deck', slides: [{ id: 's1' }] } },
+      }),
+    });
+    const events: unknown[] = [];
+    collector.watchLesson('standard', 'lesson-1', null, (event) => {
+      events.push(event);
+    });
+    expect(events).toEqual([]);
+  });
+  it('replays a presentation captured before the lesson watcher is registered', async () => {
+    const collector = new BrowserLessonCollector();
+    await collector.observeHttp({
+      url: 'https://www.yuketang.cn/api/v3/lesson/presentation/fetch?presentation_id=p-1',
+      statusCode: 200,
+      body: JSON.stringify({
+        data: {
+          id: 'p-1',
+          slides: [{ id: 's-1', imageUrl: 'https://img.test/s-1.png' }],
+        },
+      }),
+    });
+    const observations: unknown[] = [];
+    collector.watchLesson('standard', 'lesson-1', null, (value) => {
+      observations.push(value);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(observations).toContainEqual({
+      type: 'presentation',
+      presentation: expect.objectContaining({
+        id: 'p-1',
+        lessonId: 'lesson-1',
+      }),
+    });
   });
 });
 

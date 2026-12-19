@@ -13,6 +13,7 @@ import { AssignmentAuthError, fetchAssignments } from './assignments.js';
 import { fetchCourseProgress } from './course-progress.js';
 
 import type { NetworkRecorder } from '../recorder.js';
+import { sanitizeText } from '../redactor.js';
 import type {
   BrowserArchivedPresentationObservation,
   BrowserLessonCollector,
@@ -277,6 +278,17 @@ export class YuketangActiveClient {
       },
       lessonId,
     );
+    const receipt = response.body as {
+      code?: unknown;
+      success?: unknown;
+    } | null;
+    if (
+      plan.route === 'answer' &&
+      (receipt?.success === false ||
+        (receipt?.code !== 0 &&
+          !(receipt?.code === undefined && receipt?.success === true)))
+    )
+      throw new Error('未收到明确的作答成功回执，请核对官方记录。');
     if (plan.route === 'retry')
       assertRetryAccepted(response.body, plan.payload);
     return response.body;
@@ -353,7 +365,7 @@ export class YuketangActiveClient {
       headers: await this.sessions.headers(environment, lessonId),
     });
     await this.sessions.captureResponse(environment, response);
-    assertSuccess(response);
+    assertSuccess(response, request);
     return response;
   }
 
@@ -392,14 +404,30 @@ function retryProblemIds(payload: unknown): readonly string[] {
   });
 }
 
-function assertSuccess(response: ActiveHttpResponse): void {
+function assertSuccess(
+  response: ActiveHttpResponse,
+  request: ActiveHttpRequest,
+): void {
   if (response.status < 200 || response.status >= 300) {
     throw new Error(`Yuketang request failed with HTTP ${response.status}.`);
   }
   if (typeof response.body === 'object' && response.body !== null) {
     const code = (response.body as Record<string, unknown>).code;
     if (typeof code === 'number' && code !== 0) {
-      throw new Error(`Yuketang request failed with code ${code}.`);
+      const body = response.body as Record<string, unknown>;
+      const message = [body.msg, body.message, body.detail].find(
+        (value): value is string =>
+          typeof value === 'string' && value.trim().length > 0,
+      );
+      // Persist only the endpoint and a bounded, redacted server explanation;
+      // never include headers, query parameters or the submitted answer.
+      const endpoint = new URL(request.url).pathname;
+      const explanation = message
+        ? ` ${sanitizeText(message).slice(0, 500)}`
+        : ' 服务器未提供错误说明。';
+      throw new Error(
+        `Yuketang request failed with code ${code}. [${request.method} ${endpoint}; HTTP ${response.status}]${explanation}`,
+      );
     }
   }
 }

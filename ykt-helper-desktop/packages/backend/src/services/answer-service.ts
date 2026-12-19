@@ -2,6 +2,7 @@ import {
   ProblemType,
   type AnswerValue,
   type Problem,
+  type ProblemContext,
   type SubjectiveAnswer,
   type ValidationResult,
 } from '@ykt/contracts';
@@ -42,15 +43,49 @@ export class AnswerService {
   validateFormat(
     problem: Problem,
     input: string | AnswerValue,
+    allowOcrOptionRangeMismatch = false,
   ): ValidationResult {
     const answer = normalizeAnswer(problem.type, input);
     const issues = answer
-      ? validateNormalizedAnswer(problem, answer)
+      ? validateNormalizedAnswer(problem, answer, allowOcrOptionRangeMismatch)
       : ['answer format is not supported'];
     return {
       valid: issues.length === 0,
       issues,
       normalizedAnswer: answer,
+    };
+  }
+
+  validate(
+    problem: ProblemContext,
+    input: string | AnswerValue,
+    allowOcrMappingMismatch = false,
+    confirmedBy?: 'user' | 'agent',
+  ): ValidationResult {
+    const format = this.validateFormat(
+      problem,
+      input,
+      allowOcrMappingMismatch && confirmedBy !== 'agent',
+    );
+    const issues: string[] = [];
+
+    if (
+      (!allowOcrMappingMismatch || confirmedBy === 'agent') &&
+      problem.optionMappingIssue
+    )
+      issues.push(problem.optionMappingIssue);
+    if (
+      confirmedBy === 'agent' &&
+      problem.ocr?.status === 'ready' &&
+      problem.ocr.optionMappingIssue
+    )
+      issues.push(problem.ocr.optionMappingIssue);
+    issues.push(...format.issues);
+
+    return {
+      valid: issues.length === 0,
+      issues,
+      normalizedAnswer: format.normalizedAnswer,
     };
   }
 }
@@ -163,6 +198,7 @@ function normalizeAnswer(
 function validateNormalizedAnswer(
   problem: Problem,
   answer: AnswerValue,
+  allowUnavailableOption = false,
 ): readonly string[] {
   if (!isStringArrayAnswer(answer)) {
     return answer.content.length > 0 || answer.pics.length > 0
@@ -193,6 +229,7 @@ function validateNormalizedAnswer(
   }
   if (
     problem.type !== ProblemType.FillBlank &&
+    !allowUnavailableOption &&
     problem.options.length > 0 &&
     answer.some((value) => value.charCodeAt(0) - 65 >= problem.options.length)
   ) {

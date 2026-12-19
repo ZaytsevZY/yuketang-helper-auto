@@ -3,6 +3,18 @@ import { describe, expect, it } from 'vitest';
 import { getRealtimeEvent } from './services/classroom-events.js';
 
 describe('classroom realtime events', () => {
+  it('ignores empty answer arrays from classroom refreshes', () => {
+    expect(
+      getRealtimeEvent({ op: 'problemanswered', problemId: 'p', answer: [] }),
+    ).toBeNull();
+    expect(
+      getRealtimeEvent({
+        op: 'problemanswered',
+        problemId: 'p',
+        answer: ['B'],
+      }),
+    ).toMatchObject({ kind: 'answered', answer: ['B'] });
+  });
   it('normalizes object and scalar problem publish messages', () => {
     expect(
       getRealtimeEvent({

@@ -57,6 +57,7 @@ import {
   isClassroomSimulationLesson,
 } from './services/active-lesson-service.js';
 import { AiService } from './services/ai-service.js';
+import { ProblemOcrService } from './services/problem-ocr-service.js';
 import { ProblemService } from './services/problem-service.js';
 import { OpenAiCompatibleProvider } from './llm/openai-compatible-provider.js';
 import type { AiProviderPlugin } from './llm/provider.js';
@@ -89,6 +90,7 @@ class BaselineFacade implements YuketangFacade {
     private readonly activeLessons: ActiveLessonService | undefined,
     private readonly storage: AppDataStore,
     private readonly ai: AiService,
+    private readonly problemOcr: ProblemOcrService,
     private readonly activeClient: YuketangActiveClient | undefined,
   ) {}
 
@@ -105,7 +107,14 @@ class BaselineFacade implements YuketangFacade {
     return this.withLog(
       'settings',
       '设置已更新。',
-      () => this.storage.updateSettings(settings),
+      async () => {
+        const updated = await this.storage.updateSettings(settings);
+        if (settings.autoQuestionOcr)
+          for (const lesson of this.lessons.listLessons()) {
+            if (lesson.status === 'active') this.enqueueOcr(lesson.id);
+          }
+        return updated;
+      },
       { keys: Object.keys(settings) },
     );
   }
@@ -132,7 +141,7 @@ class BaselineFacade implements YuketangFacade {
     return this.withLog(
       'ai-profile',
       'AI 服务已连接并发现模型。',
-      () => this.ai.connectProfile(input),
+      () => this.afterProfileChange(() => this.ai.connectProfile(input)),
       { baseUrl: input.baseUrl },
     );
   }
@@ -141,7 +150,7 @@ class BaselineFacade implements YuketangFacade {
     return this.withLog(
       'ai-profile',
       'AI Profile 模型已刷新。',
-      () => this.ai.refreshProfile(id),
+      () => this.afterProfileChange(() => this.ai.refreshProfile(id)),
       { profileId: id },
     );
   }
@@ -152,7 +161,7 @@ class BaselineFacade implements YuketangFacade {
     return this.withLog(
       'ai-profile',
       'AI Profile 模型选择已更新。',
-      () => this.ai.updateSelection(input),
+      () => this.afterProfileChange(() => this.ai.updateSelection(input)),
       { profileId: input.id },
     );
   }
@@ -161,7 +170,7 @@ class BaselineFacade implements YuketangFacade {
     return this.withLog(
       'ai-profile',
       'AI Profile 已删除。',
-      () => this.ai.deleteProfile(id),
+      () => this.afterProfileChange(() => this.ai.deleteProfile(id)),
       { profileId: id },
     );
   }
@@ -170,7 +179,7 @@ class BaselineFacade implements YuketangFacade {
     return this.withLog(
       'ai-profile',
       '默认 AI Profile 已切换。',
-      () => this.ai.selectProfile(id),
+      () => this.afterProfileChange(() => this.ai.selectProfile(id)),
       { profileId: id },
     );
   }
@@ -540,7 +549,14 @@ class BaselineFacade implements YuketangFacade {
     return this.withLog(
       'lesson',
       '已开始收集官方课堂数据。',
-      () => this.requireActiveClient().connectLesson(environment, id),
+      async () => {
+        const result = await this.requireActiveClient().connectLesson(
+          environment,
+          id,
+        );
+        this.enqueueOcr(id, true);
+        return result;
+      },
       { environment, lessonId: id },
     );
   }
@@ -552,7 +568,9 @@ class BaselineFacade implements YuketangFacade {
   }
 
   async listProblems(lessonId: string): Promise<readonly ProblemContext[]> {
-    return this.problems.listProblems(lessonId);
+    return this.problems
+      .listProblems(lessonId)
+      .map((problem) => this.withOcr(problem));
   }
 
   watchLesson(id: string): AsyncIterable<LessonEvent> {
@@ -560,7 +578,33 @@ class BaselineFacade implements YuketangFacade {
   }
 
   async getProblem(id: string): Promise<ProblemContext> {
-    return this.problems.getProblem(id);
+    return this.withOcr(this.problems.getProblem(id));
+  }
+
+  private withOcr(problem: ProblemContext): ProblemContext {
+    const ocr = this.problemOcr.peek(problem);
+    return ocr ? { ...problem, ocr } : problem;
+  }
+
+  private enqueueOcr(lessonId: string, retryFailures = false): void {
+    if (isClassroomSimulationLesson(lessonId)) return;
+    for (const presentation of this.lessons
+      .getSession(lessonId)
+      ?.presentations.values() ?? []) {
+      void this.problemOcr
+        .enqueuePresentation(presentation, retryFailures)
+        .catch(() => {});
+    }
+  }
+
+  private async afterProfileChange(
+    action: () => Promise<readonly AiProfileView[]>,
+  ): Promise<readonly AiProfileView[]> {
+    const result = await action();
+    for (const lesson of this.lessons.listLessons()) {
+      if (lesson.status !== 'ended') this.enqueueOcr(lesson.id);
+    }
+    return result;
   }
 
   async validateAnswer(input: AnswerInput): Promise<ValidationResult> {
@@ -709,6 +753,7 @@ function loggableErrorDetails(
 }
 
 export interface BackendRuntimeOptions {
+  prepareOcrImage?: (url: string, signal: AbortSignal) => Promise<string>;
   routing?: RoutingService;
   store?: KeyValueStore;
   lessons?: LessonRepository;
@@ -722,6 +767,7 @@ export interface BackendRuntimeOptions {
 }
 
 export class BackendRuntime {
+  readonly problemOcr: ProblemOcrService;
   readonly facade: YuketangFacade;
   readonly store: KeyValueStore;
   readonly lessons: LessonRepository;
@@ -737,6 +783,49 @@ export class BackendRuntime {
     this.resourceCache = options.resourceCache;
     this.secretStore = options.secretStore ?? new MemorySecretStore();
     this.lessons = options.lessons ?? new InMemoryLessonRepository();
+    const problems = new ProblemService(
+      this.lessons,
+      systemClock,
+      undefined,
+      (problem) => this.problemOcr.peek(problem),
+    );
+    this.problemOcr = new ProblemOcrService({
+      storage: this.dataStore,
+      autoEnabled: async () =>
+        (await this.dataStore.getSettings()).autoQuestionOcr,
+      recipe: () => ai.ocrRecipe(),
+      image: (problem) =>
+        this.lessons
+          .getSession(problem.lessonId)
+          ?.presentations.get(problem.presentationId)
+          ?.slides.find((slide) => slide.id === problem.slideId)?.imageUrl ??
+        null,
+      recognize: (image, signal, recipe) =>
+        ai.recognizeSlide({ imageUrl: image }, signal, recipe),
+      ...(options.prepareOcrImage
+        ? { prepareImage: options.prepareOcrImage }
+        : {}),
+    });
+    const ai: AiService = new AiService(
+      this.dataStore,
+      this.secretStore,
+      problems,
+      [
+        ...(options.aiProviders ?? []),
+        new OpenAiCompatibleProvider(options.fetcher),
+      ],
+      this.problemOcr,
+      async (problem) => {
+        const url = this.lessons
+          .getSession(problem.lessonId)
+          ?.presentations.get(problem.presentationId)
+          ?.slides.find((slide) => slide.id === problem.slideId)?.imageUrl;
+        if (!url) return null;
+        return options.prepareOcrImage
+          ? options.prepareOcrImage(url, AbortSignal.timeout(20_000))
+          : url;
+      },
+    );
     this.activeLessons = options.activeClient
       ? new ActiveLessonService(
           options.activeClient,
@@ -744,13 +833,15 @@ export class BackendRuntime {
           this.dataStore,
           systemClock,
           options.onClassroomNotice,
+          (presentation) => {
+            if (!isClassroomSimulationLesson(presentation.lessonId))
+              void this.problemOcr
+                .enqueuePresentation(presentation)
+                .catch(() => {});
+          },
+          (problem) => this.problemOcr.peek(problem),
         )
       : undefined;
-    const problems = new ProblemService(this.lessons);
-    const ai = new AiService(this.dataStore, this.secretStore, problems, [
-      ...(options.aiProviders ?? []),
-      new OpenAiCompatibleProvider(options.fetcher),
-    ]);
     this.facade = new BaselineFacade(
       () => this.status(),
       options.routing ?? new EmptyRoutingService(),
@@ -759,6 +850,7 @@ export class BackendRuntime {
       this.activeLessons,
       this.dataStore,
       ai,
+      this.problemOcr,
       options.activeClient,
     );
   }
@@ -776,6 +868,7 @@ export class BackendRuntime {
   async stop(): Promise<void> {
     if (!this.#running) return;
     this.#running = false;
+    this.problemOcr.stop();
     this.activeLessons?.close();
     await this.dataStore.appendLog({
       level: 'info',
