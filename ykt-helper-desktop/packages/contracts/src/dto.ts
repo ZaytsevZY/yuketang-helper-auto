@@ -29,6 +29,7 @@ export interface SubjectiveAnswer {
 export type AnswerValue = readonly string[] | SubjectiveAnswer;
 
 export interface Problem {
+  optionMappingIssue?: string;
   id: string;
   lessonId: string;
   presentationId: string;

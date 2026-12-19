@@ -99,6 +99,62 @@ describe('Electron classroom network observer', () => {
     },
   );
 
+  it('captures presentation JSON when Chromium reports a non-XHR resource type', async () => {
+    const collector = new BrowserLessonCollector();
+    const observations: unknown[] = [];
+    collector.watchLesson('standard', 'lesson-1', null, (value) => {
+      observations.push(value);
+    });
+
+    const contents = new FakeContents();
+    const observer = new ElectronNetworkObserver(
+      contents as never,
+      new NetworkRecorder(),
+      vi.fn(),
+      collector,
+      false,
+    );
+    await observer.start();
+    contents.debugger.responseBody = JSON.stringify({
+      data: {
+        current: {
+          id: 'presentation-1',
+          slides: [{ id: 'slide-1', imageUrl: 'https://img.test/1.png' }],
+        },
+      },
+    });
+    contents.debugger.emit('message', {}, 'Network.requestWillBeSent', {
+      requestId: 'presentation-1',
+      request: {
+        method: 'GET',
+        url: 'https://www.yuketang.cn/api/v3/lesson/current',
+      },
+    });
+    contents.debugger.emit('message', {}, 'Network.responseReceived', {
+      requestId: 'presentation-1',
+      type: 'Document',
+      response: {
+        url: 'https://www.yuketang.cn/api/v3/lesson/current',
+        status: 200,
+        mimeType: 'application/json',
+        headers: {},
+      },
+    });
+    contents.debugger.emit('message', {}, 'Network.loadingFinished', {
+      requestId: 'presentation-1',
+      encodedDataLength: 128,
+    });
+
+    await vi.waitFor(() => {
+      expect(observations).toContainEqual({
+        type: 'presentation',
+        presentation: expect.objectContaining({
+          id: 'presentation-1',
+          lessonId: 'lesson-1',
+        }),
+      });
+    });
+  });
   it('collects large PPT responses from streamed bytes with safe capture settings', async () => {
     const collector = new BrowserLessonCollector();
     const onObservation = vi.fn();

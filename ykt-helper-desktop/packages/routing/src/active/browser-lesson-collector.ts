@@ -7,6 +7,7 @@ import {
 } from '@ykt/contracts';
 
 import { hostAdapterFor } from './host-adapter.js';
+import { confirmsRetry } from './submission-receipt.js';
 
 export type BrowserLessonObservation =
   | { type: 'presentation'; presentation: Presentation }
@@ -54,6 +55,13 @@ interface ArchivedReportState {
   emitTimer: ReturnType<typeof setTimeout> | null;
 }
 
+interface PendingPresentation {
+  lessonId: string | null;
+  presentationId: string;
+  value: unknown;
+  expiresAt: number;
+}
+
 /**
  * Collects the official page's classroom traffic without creating another
  * check-in request or WebSocket connection.
@@ -65,6 +73,10 @@ export class BrowserLessonCollector {
   readonly #lessons = new Map<string, LessonWatch>();
   readonly #socketLessons = new Map<string, string>();
   readonly #archivedReports = new Map<string, ArchivedReportState>();
+  readonly #pendingPresentations = new Map<
+    BrowserEnvironment,
+    PendingPresentation[]
+  >();
   readonly #archivedListeners = new Set<
     (
       observation: BrowserArchivedPresentationObservation,
@@ -173,6 +185,30 @@ export class BrowserLessonCollector {
       seenMessages: new Set(),
     });
     this.updateStatus(lessonId, {});
+    const pending = this.#pendingPresentations.get(environment) ?? [];
+    const now = Date.now();
+    const eligible = pending.filter(
+      (item) =>
+        item.expiresAt > now &&
+        (!item.lessonId || item.lessonId === lessonId) &&
+        (presentationId === null || item.presentationId === presentationId),
+    );
+    // Without a deck ID, avoid attaching several unrelated decks to a new lesson.
+    const matching =
+      presentationId === null &&
+      new Set(eligible.map((item) => item.presentationId)).size > 1
+        ? []
+        : eligible;
+    this.#pendingPresentations.delete(environment);
+    for (const item of matching) {
+      void this.emitPresentation(
+        environment,
+        lessonId,
+        this.#lessons.get(lessonId)!,
+        item.value,
+        item.presentationId,
+      );
+    }
   }
 
   unwatchLesson(lessonId: string): void {
@@ -185,6 +221,7 @@ export class BrowserLessonCollector {
   clear(): void {
     this.#lessons.clear();
     this.#socketLessons.clear();
+    this.#pendingPresentations.clear();
     for (const report of this.#archivedReports.values()) {
       if (report.emitTimer) clearTimeout(report.emitTimer);
     }
@@ -215,21 +252,63 @@ export class BrowserLessonCollector {
       this.observeArchivedSlideImage(input, url);
       return;
     }
-    if (!isPresentationResponse(url.pathname)) return;
-
     const environment = environmentForHostname(url.hostname);
     if (!environment) return;
     const value = parseJson(input.body);
+
+    // Some classroom builds return the current presentation from a generic
+    // lesson endpoint. In that case the URL has no presentation keyword, so
+    // use the response shape as a guarded fallback.
+    if (
+      !isPresentationResponse(url.pathname) &&
+      (!/\/lesson\/.*(?:detail|current|slides)/i.test(url.pathname) ||
+        !looksLikePresentation(value))
+    ) {
+      return;
+    }
 
     const responsePresentationId =
       url.searchParams.get('presentation_id') ??
       url.searchParams.get('presentationId') ??
       presentationIdFromResponse(value);
-    const match = this.findLesson(environment, responsePresentationId);
-    if (!match) return;
+    const sourceLesson =
+      url.searchParams.get('lesson_id') ?? url.searchParams.get('lessonId');
+    const candidate = this.findLesson(environment, responsePresentationId);
+    const match =
+      sourceLesson && candidate?.[0] !== sourceLesson ? null : candidate;
+    if (!match) {
+      if (looksLikePresentation(value) && responsePresentationId) {
+        const pending = this.#pendingPresentations.get(environment) ?? [];
+        pending.push({
+          lessonId: sourceLesson,
+          presentationId: responsePresentationId,
+          value,
+          expiresAt: Date.now() + 30_000,
+        });
+        this.#pendingPresentations.set(environment, pending.slice(-4));
+      }
+      return;
+    }
 
     const [lessonId, watch] = match;
-    const presentationId = responsePresentationId ?? watch.presentationId;
+    const presentationId =
+      responsePresentationId ?? watch.presentationId ?? `current-${lessonId}`;
+    await this.emitPresentation(
+      environment,
+      lessonId,
+      watch,
+      value,
+      presentationId,
+    );
+  }
+
+  private async emitPresentation(
+    environment: BrowserEnvironment,
+    lessonId: string,
+    watch: LessonWatch,
+    value: unknown,
+    presentationId: string,
+  ): Promise<void> {
     this.updateStatus(lessonId, { phase: 'parsing', detail: '' });
     let failurePhase: 'format-error' | 'response-error' = 'format-error';
     try {
@@ -240,16 +319,21 @@ export class BrowserLessonCollector {
         failurePhase = 'response-error';
         throw new Error(`课件接口返回错误码 ${String(root.code)}`);
       }
-      const data = record(root?.data) ?? record(root?.result) ?? root;
+      const data =
+        findPresentationRecord(value, 0) ??
+        record(root?.data) ??
+        record(root?.result) ??
+        root;
       // parsePresentation historically defaults missing slide arrays to [].
       // Keep an explicitly empty deck valid, but surface schema changes.
       if (!data || (!Array.isArray(data.slides) && !Array.isArray(data.pages)))
         throw new Error('课件响应缺少 slides / pages 列表');
       const presentation = hostAdapterFor(environment).parsePresentation(
-        value,
+        data,
         lessonId,
         presentationId,
       );
+
       for (const slide of presentation.slides) {
         if (slide.problem) watch.problemIds.add(slide.problem.id);
       }
@@ -285,6 +369,11 @@ export class BrowserLessonCollector {
       input.requestBody ?? '',
     );
     if (!submission) return;
+    if (
+      url.pathname.includes('retry') &&
+      !confirmsRetry(parseJson(input.body), [submission.problemId])
+    )
+      return;
 
     const candidates = [...this.#lessons.entries()].filter(
       ([, watch]) =>
@@ -484,7 +573,36 @@ export class BrowserLessonCollector {
 }
 
 function isPresentationResponse(pathname: string): boolean {
-  return pathname.includes('presentation') && pathname.includes('fetch');
+  // The live classroom has used both /presentation/fetch and other
+  // presentation JSON routes. Keep the collector tied to the presentation
+  // resource instead of requiring one historical operation name.
+  return pathname.toLowerCase().includes('presentation');
+}
+
+function looksLikePresentation(value: unknown): boolean {
+  return findPresentationRecord(value, 0) !== null;
+}
+
+function findPresentationRecord(
+  value: unknown,
+  depth: number,
+): Record<string, unknown> | null {
+  if (depth > 5 || value === null || typeof value !== 'object') return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const match = findPresentationRecord(item, depth + 1);
+      if (match) return match;
+    }
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  if (Array.isArray(record.slides) || Array.isArray(record.pages))
+    return record;
+  for (const child of Object.values(record)) {
+    const match = findPresentationRecord(child, depth + 1);
+    if (match) return match;
+  }
+  return null;
 }
 
 function isCollectionResponse(pathname: string): boolean {
@@ -545,7 +663,11 @@ function parseJson(value: string): unknown | null {
 
 function isSuccessfulResponse(value: string): boolean {
   const response = record(parseJson(value));
-  return response?.code === 0 || Boolean(response?.success);
+  return (
+    response?.success !== false &&
+    (response?.code === 0 ||
+      (response?.code === undefined && response?.success === true))
+  );
 }
 
 function parseProblemSubmission(
@@ -566,7 +688,11 @@ function parseProblemSubmission(
 }
 
 function parseAnswerValue(value: unknown): AnswerValue | null {
-  if (Array.isArray(value) && value.every((item) => typeof item === 'string')) {
+  if (
+    Array.isArray(value) &&
+    value.some((item) => typeof item === 'string' && item.trim()) &&
+    value.every((item) => typeof item === 'string')
+  ) {
     return [...value];
   }
   const answer = record(value);
@@ -587,7 +713,11 @@ function helloLessonId(value: unknown): string | null {
 
 function presentationIdFromResponse(value: unknown): string | null {
   const root = record(value);
-  const data = record(root?.data) ?? record(root?.result) ?? root;
+  const data =
+    findPresentationRecord(value, 0) ??
+    record(root?.data) ??
+    record(root?.result) ??
+    root;
   return stringId(data?.id ?? data?.presentationId ?? data?.presentation_id);
 }
 
