@@ -28,6 +28,7 @@ import {
   type RuntimeStatus,
   type SourceModuleId,
   type UserProfile,
+  type ValidationResult,
 } from '@ykt/contracts';
 
 import AssignmentsPanel from './AssignmentsPanel.vue';
@@ -75,6 +76,7 @@ interface SettingsDraft {
   autoAnswerDelaySeconds: number;
   autoAnswerRandomDelaySeconds: number;
   keepScreenAwake: boolean;
+  autoQuestionOcr: boolean;
   aiAnalyzeLatestOnOpen: boolean;
   aiSlidePickPriority: boolean;
   aiCaptureCurrentPage: boolean;
@@ -290,6 +292,8 @@ function receiveCollectionStatus(status: LessonCollectionStatus): void {
   collectionStatus.value = status;
 }
 const answerDraft = ref('');
+const validation = ref<ValidationResult>();
+const allowOcrMappingMismatch = ref(false);
 const submissionMessage = ref('');
 const confirmed = ref(false);
 const ocrText = ref('');
@@ -336,6 +340,53 @@ const selectedLessonLabel = computed(() =>
 const selectedProblem = computed(() =>
   problems.value.find((problem) => problem.id === selectedProblemId.value),
 );
+
+const displayedQuestion = computed(() => {
+  const problem = selectedProblem.value;
+  if (!problem)
+    return {
+      prompt: '',
+      options: [] as readonly { key: string; text: string }[],
+      source: '',
+      issue: '',
+    };
+  const choice =
+    problem.type === ProblemType.SingleChoice ||
+    problem.type === ProblemType.MultipleChoice ||
+    problem.type === ProblemType.Poll;
+  const ocr = problem.ocr?.status === 'ready' ? problem.ocr : undefined;
+  const recognized = ocr?.options;
+  const reliable = choice && recognized?.length && !ocr?.optionMappingIssue;
+  // Letter buttons are manual input shortcuts, never synthetic server options.
+  const options = !choice
+    ? []
+    : reliable
+      ? recognized
+      : Array.from(
+          { length: Math.min(26, Math.max(4, problem.options.length)) },
+          (_, index) => ({
+            key: String.fromCharCode(65 + index),
+            text: problem.optionMappingIssue
+              ? ''
+              : (problem.options[index] ?? ''),
+          }),
+        );
+  return {
+    prompt:
+      ocr?.prompt ||
+      (reliable ? '题干请结合课件图片核对。' : ocr?.text) ||
+      problem.prompt ||
+      '该题没有文本题干，请查看中央网页。',
+    options,
+    source:
+      choice && !reliable
+        ? '手工选项（请对照课件选择字母）'
+        : ocr
+          ? '自动 OCR'
+          : '原始题目',
+    issue: ocr?.optionMappingIssue || problem.optionMappingIssue || '',
+  };
+});
 
 const selectedPresentation = computed(() =>
   presentations.value.find(
@@ -437,8 +488,31 @@ const selectedLetters = computed(() =>
     .filter((value) => /^[A-Z]$/.test(value)),
 );
 
+const mappingWarning = computed(
+  () =>
+    selectedProblem.value?.optionMappingIssue ||
+    (validation.value?.issues.includes(
+      'answer references an unavailable option',
+    )
+      ? '答案字母超出接口选项范围'
+      : ''),
+);
+const validationHasOnlyMappingWarning = computed(
+  () =>
+    Boolean(validation.value?.normalizedAnswer && mappingWarning.value) &&
+    validation.value!.issues.length > 0 &&
+    validation.value!.issues.every(
+      (issue) =>
+        issue === mappingWarning.value ||
+        issue === 'answer references an unavailable option',
+    ),
+);
 const canSubmit = computed(
-  () => answerDraft.value.trim().length > 0 && confirmed.value && !busy.value,
+  () =>
+    answerDraft.value.trim().length > 0 &&
+    confirmed.value &&
+    !busy.value &&
+    (!mappingWarning.value || allowOcrMappingMismatch.value),
 );
 
 const isRetrySubmission = computed(() => {
@@ -599,7 +673,23 @@ watch(
     }
   },
 );
+watch(
+  () =>
+    JSON.stringify([
+      selectedProblem.value?.prompt,
+      selectedProblem.value?.options,
+      selectedProblem.value?.optionMappingIssue,
+    ]),
+  () => {
+    validation.value = undefined;
+    confirmed.value = false;
+    allowOcrMappingMismatch.value = false;
+    submissionMessage.value = '';
+  },
+);
 watch(answerDraft, () => {
+  validation.value = undefined;
+  allowOcrMappingMismatch.value = false;
   confirmed.value = false;
   submissionMessage.value = '';
 });
@@ -851,7 +941,13 @@ function setLesson(id: string): void {
 
 function chooseOption(index: number): void {
   const problem = selectedProblem.value;
-  if (!problem) return;
+  if (
+    !problem ||
+    !displayedQuestion.value.options.some(
+      (option) => option.key === String.fromCharCode(65 + index),
+    )
+  )
+    return;
   const letter = String.fromCharCode(65 + index);
   if (problem.type !== ProblemType.MultipleChoice) {
     answerDraft.value = letter;
@@ -871,6 +967,20 @@ function openProblemSlide(): void {
   emit('selectPage', 'courseware');
 }
 
+async function validateAnswer(): Promise<void> {
+  const problem = selectedProblem.value;
+  if (!problem) return;
+  const answer = answerDraft.value;
+  await run('validate', async () => {
+    const input = { problemId: problem.id, answer };
+    const result = await window.yuketang.validateAnswer(input);
+    if (
+      selectedProblem.value?.id === problem.id &&
+      answer === answerDraft.value
+    )
+      validation.value = result;
+  });
+}
 function openAiForProblem(): void {
   const problem = selectedProblem.value;
   if (!problem) return;
@@ -888,6 +998,9 @@ async function submitAnswer(forceRetry = false): Promise<void> {
     const result = await window.yuketang.submitAnswer({
       problemId: problem.id,
       answer: answerDraft.value,
+      ...(mappingWarning.value && allowOcrMappingMismatch.value
+        ? { allowOcrMappingMismatch: true }
+        : {}),
       ...(forceRetry ? { forceRetry: true } : {}),
       ...(appliedProposalId.value
         ? {
@@ -931,6 +1044,8 @@ function problemImageUrls(problem: ProblemContext): string[] {
 }
 
 function resetAnswer(): void {
+  validation.value = undefined;
+  allowOcrMappingMismatch.value = false;
   const problem = selectedProblem.value;
   answerDraftContextKey =
     problem?.lessonId === selectedLessonId.value
@@ -1481,6 +1596,7 @@ async function saveSettings(): Promise<void> {
       autoAnswerRandomDelay:
         clamp(draft.autoAnswerRandomDelaySeconds, 0, 30) * 1000,
       keepScreenAwake: draft.keepScreenAwake,
+      autoQuestionOcr: draft.autoQuestionOcr,
       aiAnalyzeLatestOnOpen: draft.aiAnalyzeLatestOnOpen,
       aiSlidePickPriority: draft.aiSlidePickPriority,
       aiCaptureCurrentPage: draft.aiCaptureCurrentPage,
@@ -1534,6 +1650,7 @@ function applySettings(value: AppSettings): void {
       value.autoAnswerRandomDelay / 1000,
     ),
     keepScreenAwake: value.keepScreenAwake,
+    autoQuestionOcr: value.autoQuestionOcr,
     aiAnalyzeLatestOnOpen: value.aiAnalyzeLatestOnOpen,
     aiSlidePickPriority: value.aiSlidePickPriority,
     aiCaptureCurrentPage: value.aiCaptureCurrentPage,
@@ -2349,11 +2466,16 @@ function clamp(value: number, min: number, max: number): number {
                 </span>
                 <span>ID {{ selectedProblem.id }}</span>
               </div>
-              <p>
-                {{
-                  selectedProblem.prompt || '该题没有文本题干，请查看中央网页。'
-                }}
+              <small>题目来源：{{ displayedQuestion.source }}</small>
+              <p style="white-space: pre-wrap; overflow-wrap: anywhere">
+                {{ displayedQuestion.prompt }}
               </p>
+              <small
+                v-if="
+                  selectedProblem.ocr && selectedProblem.ocr.status !== 'ready'
+                "
+                >{{ selectedProblem.ocr.message }}</small
+              >
             </div>
             <div class="problem-shortcuts">
               <button type="button" @click="openProblemSlide">
@@ -2362,22 +2484,32 @@ function clamp(value: number, min: number, max: number): number {
               <button type="button" @click="openAiForProblem">AI 分析</button>
             </div>
 
-            <div v-if="selectedProblem.options.length" class="option-list">
+            <div v-if="displayedQuestion.options.length" class="option-list">
               <button
-                v-for="(option, index) in selectedProblem.options"
-                :key="index"
+                v-for="option in displayedQuestion.options"
+                :key="option.key"
                 type="button"
                 :class="{
-                  selected: selectedLetters.includes(
-                    String.fromCharCode(65 + index),
-                  ),
+                  selected: selectedLetters.includes(option.key),
                 }"
-                @click="chooseOption(index)"
+                @click="chooseOption(option.key.charCodeAt(0) - 65)"
               >
-                <span>{{ String.fromCharCode(65 + index) }}</span>
-                {{ option }}
+                <span>{{ option.key }}</span>
+                {{ option.text }}
               </button>
             </div>
+
+            <p
+              v-if="
+                displayedQuestion.issue || selectedProblem.optionMappingIssue
+              "
+              role="alert"
+              class="validation-result invalid"
+            >
+              {{
+                displayedQuestion.issue || selectedProblem.optionMappingIssue
+              }}
+            </p>
 
             <label class="field-label">
               手工答案
@@ -2394,7 +2526,32 @@ function clamp(value: number, min: number, max: number): number {
               />
             </label>
 
+            <button
+              type="button"
+              class="secondary-button full-width"
+              :disabled="!answerDraft.trim() || !!busy"
+              @click="validateAnswer"
+            >
+              校验答案
+            </button>
+            <p v-if="validation" role="status">
+              {{
+                validationHasOnlyMappingWarning
+                  ? '请对照课件确认选项字母'
+                  : validation.valid
+                    ? '答案格式通过'
+                    : validation.issues.join('；')
+              }}
+            </p>
             <div class="submit-control">
+              <label v-if="mappingWarning">
+                <input
+                  v-model="allowOcrMappingMismatch"
+                  type="checkbox"
+                  :disabled="!!busy"
+                />
+                {{ mappingWarning }}。我已对照课件核对字母，按手工答案提交。
+              </label>
               <label>
                 <input v-model="confirmed" type="checkbox" />
                 我已核对题目与答案，确认提交到雨课堂
@@ -3397,6 +3554,19 @@ function clamp(value: number, min: number, max: number): number {
                   />
                 </label>
               </div>
+              <label class="switch-row">
+                <span
+                  ><strong>自动识别题目页</strong>
+                  <small
+                    >将含题目的课件图片发送给当前 OCR
+                    服务，可能产生费用。识别文字在本机保存 7 天。</small
+                  ></span
+                >
+                <input
+                  v-model="settingsDraft.autoQuestionOcr"
+                  type="checkbox"
+                />
+              </label>
               <label class="switch-row">
                 <span>
                   <strong>打开 AI 页时默认分析最新题</strong>

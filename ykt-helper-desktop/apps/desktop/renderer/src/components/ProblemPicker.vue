@@ -24,7 +24,11 @@ const choices = computed(() =>
     const slide = presentation?.slides.find(
       (item) => item.id === problem.slideId,
     );
-    return { problem, presentation, slide };
+    const prompt =
+      problem.ocr?.status === 'ready'
+        ? problem.ocr.prompt || problem.ocr.text
+        : problem.prompt;
+    return { problem, presentation, slide, prompt };
   }),
 );
 
@@ -93,10 +97,9 @@ function statusLabel(status: ProblemContext['status']): string {
           </span>
         </span>
         <span class="problem-prompt">
-          {{
-            choice.problem.prompt || choice.slide?.title || '题干位于课件图片中'
-          }}
+          {{ choice.prompt || choice.slide?.title || '题干位于课件图片中' }}
         </span>
+        <small v-if="choice.problem.ocr?.status === 'ready'">OCR 题目</small>
         <small :title="choice.problem.id">ID {{ choice.problem.id }}</small>
         <small v-if="choice.presentation?.title">
           {{ choice.presentation.title }}

@@ -200,6 +200,43 @@ describe('M3 backend core', () => {
     ).toEqual({ content: 'plain answer', pics: [] });
   });
 
+  it('keeps format-only validation available but blocks ordinary submission for ambiguous option mapping', () => {
+    const service = new AnswerService();
+    const unsafe = {
+      ...problem,
+      optionMappingIssue: '选项标识冲突',
+      status: 'available' as const,
+      unlockedAt: 1000,
+      deadlineAt: null,
+    };
+    expect(service.validateFormat(unsafe, 'A')).toMatchObject({
+      valid: true,
+      normalizedAnswer: ['A'],
+    });
+    expect(service.validate(unsafe, 'A').valid).toBe(false);
+    expect(service.validate(unsafe, 'A', true).valid).toBe(true);
+    expect(service.validate(unsafe, 'A', true, 'agent').valid).toBe(false);
+  });
+
+  it('allows an OCR-acknowledged label beyond stale server options but still checks answer shape', () => {
+    const service = new AnswerService();
+    const problemWithStaleOptions = {
+      ...problem,
+      options: ['A', 'B'],
+      optionMappingIssue: 'OCR option count mismatch',
+      status: 'available' as const,
+    };
+    expect(service.validateFormat(problemWithStaleOptions, 'D').valid).toBe(
+      false,
+    );
+    expect(
+      service.validateFormat(problemWithStaleOptions, 'D', true),
+    ).toMatchObject({ valid: true, normalizedAnswer: ['D'] });
+    expect(
+      service.validateFormat(problemWithStaleOptions, 'AD', true).valid,
+    ).toBe(false);
+  });
+
   it('builds normal and retry payload times using the legacy rules', () => {
     expect(
       planSubmission({

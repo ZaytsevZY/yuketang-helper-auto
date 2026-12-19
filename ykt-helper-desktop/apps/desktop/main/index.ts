@@ -208,7 +208,9 @@ function registerIpc(): void {
       assertGenerateProposalInput(input);
       const requestedImageUrls = input.imageUrls ?? [];
       const imageUrls = requestedImageUrls.length
-        ? await Promise.all(requestedImageUrls.map(prepareAiImage))
+        ? await Promise.all(
+            requestedImageUrls.map((url) => prepareAiImage(url)),
+          )
         : input.captureCurrentPage === true
           ? [await getBrowserController().captureCurrentPage()]
           : [];
@@ -467,6 +469,8 @@ function registerIpc(): void {
   ipcMain.handle(IpcChannel.SubmitAnswer, async (event, input: unknown) => {
     assertTrustedIpc(event.sender, event.senderFrame?.url ?? '');
     assertAnswerInput(input);
+    if (input.allowOcrMappingMismatch && input.confirmedBy === 'agent')
+      throw new Error('仅手工确认的答案可忽略接口选项范围。');
     return getRuntime().facade.submitAnswer(input);
   });
 
@@ -797,6 +801,8 @@ function assertAnswerInput(value: unknown): asserts value is AnswerInput {
     typeof input.problemId !== 'string' ||
     !validAnswer ||
     (input.forceRetry !== undefined && typeof input.forceRetry !== 'boolean') ||
+    (input.allowOcrMappingMismatch !== undefined &&
+      typeof input.allowOcrMappingMismatch !== 'boolean') ||
     (input.proposalId !== undefined && typeof input.proposalId !== 'string') ||
     (input.confirmedBy !== undefined &&
       input.confirmedBy !== 'user' &&
@@ -911,13 +917,18 @@ function isHttpsUrl(value: string): boolean {
   }
 }
 
-async function prepareAiImage(value: string): Promise<string> {
+async function prepareAiImage(
+  value: string,
+  signal?: AbortSignal,
+): Promise<string> {
   if (value.startsWith('data:image/')) return value;
   if (!isHttpsUrl(value)) throw new Error('课件图片必须使用 HTTPS。');
   let response: Response;
   try {
     response = await getBrowserController().webContents.session.fetch(value, {
-      signal: AbortSignal.timeout(20_000),
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(20_000)])
+        : AbortSignal.timeout(20_000),
     });
   } catch (error) {
     if (error instanceof Error && error.name === 'TimeoutError') {
@@ -1143,6 +1154,7 @@ async function createWindow(): Promise<void> {
     },
   );
   const nextRuntime = createBackendRuntime({
+    prepareOcrImage: (url, signal) => prepareAiImage(url, signal),
     dataStore,
     resourceCache,
     secretStore,
