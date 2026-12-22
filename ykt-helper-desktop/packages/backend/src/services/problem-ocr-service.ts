@@ -16,6 +16,7 @@ export interface OcrRecipe {
 }
 interface Task {
   requested: boolean;
+  expiresAt?: number;
   key: string;
   imageUrl: string;
   recipe: OcrRecipe;
@@ -76,6 +77,10 @@ export class ProblemOcrService {
   peek(problem: ProblemContext): ProblemOcr | undefined {
     const binding = this.#bindings.get(problem.id);
     if (binding?.fingerprint !== this.fingerprint(problem)) return undefined;
+    if (this.evictIfExpired(binding.task)) {
+      this.#bindings.delete(problem.id);
+      return undefined;
+    }
     const view = { ...binding.task.view };
     if (view.status !== 'ready') return view;
     const parsed = parseOcrQuestion(
@@ -141,6 +146,14 @@ export class ProblemOcrService {
     );
   }
 
+  private evictIfExpired(task: Task): boolean {
+    if (task.expiresAt === undefined || task.expiresAt > Date.now())
+      return false;
+    // Other problems may still refer to the old task after a refresh.
+    if (this.#tasks.get(task.key) === task) this.#tasks.delete(task.key);
+    return true;
+  }
+
   private async ensure(
     problem: ProblemContext,
     priority: boolean,
@@ -171,7 +184,7 @@ export class ProblemOcrService {
     }
     const key = `problem-ocr:v1:${digest(JSON.stringify([stableImage(imageUrl), recipe.identity]))}`;
     let task = this.#tasks.get(key);
-    if (!task) {
+    if (!task || this.evictIfExpired(task)) {
       let resolve!: (value: string | null) => void;
       const promise = new Promise<string | null>((done) => {
         resolve = done;
@@ -229,11 +242,8 @@ export class ProblemOcrService {
     try {
       const cached = await this.deps.storage.getDocument(task.key);
       let text = '';
-      if (
-        cached &&
-        cached.expiresAt !== null &&
-        Date.parse(cached.expiresAt) > Date.now()
-      ) {
+      let expiresAt = cached?.expiresAt ? Date.parse(cached.expiresAt) : 0;
+      if (cached && expiresAt > Date.now()) {
         const value = cached.value as { text?: unknown };
         if (typeof value?.text === 'string') text = value.text.trim();
       }
@@ -266,18 +276,20 @@ export class ProblemOcrService {
         text = result.text.trim().slice(0, 32_000);
         if (!text) throw new Error('OCR 没有识别到文字。');
         if (!this.#running || signal.aborted) throw new Error('OCR 已停止。');
+        expiresAt = Date.now() + 7 * 86400_000;
         await this.deps.storage.putDocument({
           key: task.key,
           kind: 'courseware',
           value: { text, profileId: result.profileId, model: result.model },
           updatedAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + 7 * 86400_000).toISOString(),
+          expiresAt: new Date(expiresAt).toISOString(),
         });
       }
       if (!this.#running) {
         task.resolve(null);
         return;
       }
+      task.expiresAt = expiresAt;
       task.view = {
         status: 'ready',
         text,

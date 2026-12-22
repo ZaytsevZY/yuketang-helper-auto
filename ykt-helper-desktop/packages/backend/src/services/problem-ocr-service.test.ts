@@ -96,6 +96,28 @@ describe('automatic problem OCR', () => {
     second.stop();
   });
 
+  it('expires fresh and restored tasks at the same deadline and deduplicates refreshes', async () => {
+    const f = fixture();
+    const second = new ProblemOcrService(f.deps);
+    const start = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(start);
+    try {
+      await f.service.text(f.problem);
+      now.mockReturnValue(start + 6 * 86400_000);
+      await second.text(f.problem);
+      expect(f.recognize).toHaveBeenCalledTimes(1);
+      now.mockReturnValue(start + 7 * 86400_000);
+      expect(f.service.peek(f.problem)).toBeUndefined();
+      await Promise.all([second.text(f.problem), second.text(f.problem)]);
+      expect(f.recognize).toHaveBeenCalledTimes(2);
+      expect(second.peek(f.problem)?.status).toBe('ready');
+    } finally {
+      now.mockRestore();
+      f.service.stop();
+      second.stop();
+    }
+  });
+
   it('does not call the endpoint before a profile is configured, and rescans after configuration', async () => {
     const f = fixture();
     f.setRecipe(null);
