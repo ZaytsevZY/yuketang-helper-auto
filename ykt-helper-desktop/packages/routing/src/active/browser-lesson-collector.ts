@@ -55,10 +55,15 @@ interface ArchivedReportState {
   emitTimer: ReturnType<typeof setTimeout> | null;
 }
 
+interface PresentationResponse {
+  data: Record<string, unknown> | null;
+  code: unknown;
+}
+
 interface PendingPresentation {
   lessonId: string | null;
   presentationId: string;
-  value: unknown;
+  response: PresentationResponse;
   expiresAt: number;
 }
 
@@ -120,7 +125,8 @@ export class BrowserLessonCollector {
     if (!url || !isCollectionResponse(url.pathname)) return;
     const environment = environmentForHostname(url.hostname);
     if (!environment) return;
-    const reportLessonId = url.searchParams.get('lesson_id');
+    const reportLessonId =
+      url.searchParams.get('lesson_id') ?? url.searchParams.get('lessonId');
     const reportWatch = reportLessonId
       ? this.#lessons.get(reportLessonId)
       : undefined;
@@ -133,6 +139,7 @@ export class BrowserLessonCollector {
           url.searchParams.get('presentation_id') ??
             url.searchParams.get('presentationId'),
           true,
+          reportLessonId,
         );
     if (!match || match[1].environment !== environment) return;
     const [lessonId, watch] = match;
@@ -199,13 +206,18 @@ export class BrowserLessonCollector {
       new Set(eligible.map((item) => item.presentationId)).size > 1
         ? []
         : eligible;
-    this.#pendingPresentations.delete(environment);
+    const remaining = pending.filter(
+      (item) => item.expiresAt > now && !matching.includes(item),
+    );
+    if (remaining.length)
+      this.#pendingPresentations.set(environment, remaining);
+    else this.#pendingPresentations.delete(environment);
     for (const item of matching) {
       void this.emitPresentation(
         environment,
         lessonId,
         this.#lessons.get(lessonId)!,
-        item.value,
+        item.response,
         item.presentationId,
       );
     }
@@ -254,35 +266,45 @@ export class BrowserLessonCollector {
     }
     const environment = environmentForHostname(url.hostname);
     if (!environment) return;
-    const value = parseJson(input.body);
-
-    // Some classroom builds return the current presentation from a generic
-    // lesson endpoint. In that case the URL has no presentation keyword, so
-    // use the response shape as a guarded fallback.
+    const presentationRoute = isPresentationResponse(url.pathname);
     if (
-      !isPresentationResponse(url.pathname) &&
-      (!/\/lesson\/.*(?:detail|current|slides)/i.test(url.pathname) ||
-        !looksLikePresentation(value))
-    ) {
+      !presentationRoute &&
+      !/\/lesson\/.*(?:detail|current|slides)/i.test(url.pathname)
+    )
       return;
-    }
+    const value = parseJson(input.body);
+    const deck = findPresentation(value);
+    if (!presentationRoute && !deck) return;
 
+    // Only trust identifiers on the path to the actual deck. A conflicting
+    // response cannot safely be delivered now or replayed to a later watcher.
+    const lessonIds = deck?.lessonIds ?? new Set<string>();
+    for (const key of ['lesson_id', 'lessonId']) {
+      for (const id of url.searchParams.getAll(key)) if (id) lessonIds.add(id);
+    }
+    if (lessonIds.size > 1) return;
+    const sourceLesson = lessonIds.values().next().value ?? null;
+    const root = record(value);
+    const data =
+      deck?.data ?? record(root?.data) ?? record(root?.result) ?? root;
+    const response = { data, code: root?.code };
     const responsePresentationId =
       url.searchParams.get('presentation_id') ??
       url.searchParams.get('presentationId') ??
-      presentationIdFromResponse(value);
-    const sourceLesson =
-      url.searchParams.get('lesson_id') ?? url.searchParams.get('lessonId');
-    const candidate = this.findLesson(environment, responsePresentationId);
-    const match =
-      sourceLesson && candidate?.[0] !== sourceLesson ? null : candidate;
+      stringId(data?.id ?? data?.presentationId ?? data?.presentation_id);
+    const match = this.findLesson(
+      environment,
+      responsePresentationId,
+      false,
+      sourceLesson,
+    );
     if (!match) {
-      if (looksLikePresentation(value) && responsePresentationId) {
+      if (deck && responsePresentationId) {
         const pending = this.#pendingPresentations.get(environment) ?? [];
         pending.push({
           lessonId: sourceLesson,
           presentationId: responsePresentationId,
-          value,
+          response,
           expiresAt: Date.now() + 30_000,
         });
         this.#pendingPresentations.set(environment, pending.slice(-4));
@@ -297,7 +319,7 @@ export class BrowserLessonCollector {
       environment,
       lessonId,
       watch,
-      value,
+      value === null ? null : response,
       presentationId,
     );
   }
@@ -306,24 +328,19 @@ export class BrowserLessonCollector {
     environment: BrowserEnvironment,
     lessonId: string,
     watch: LessonWatch,
-    value: unknown,
+    response: PresentationResponse | null,
     presentationId: string,
   ): Promise<void> {
     this.updateStatus(lessonId, { phase: 'parsing', detail: '' });
     let failurePhase: 'format-error' | 'response-error' = 'format-error';
     try {
-      if (value === null) throw new Error('课件响应不是有效 JSON');
+      if (!response) throw new Error('课件响应不是有效 JSON');
       if (!presentationId) throw new Error('课件响应缺少课件 ID');
-      const root = record(value);
-      if (root?.code !== undefined && root.code !== 0) {
+      const { data, code } = response;
+      if (code !== undefined && code !== 0) {
         failurePhase = 'response-error';
-        throw new Error(`课件接口返回错误码 ${String(root.code)}`);
+        throw new Error(`课件接口返回错误码 ${String(code)}`);
       }
-      const data =
-        findPresentationRecord(value, 0) ??
-        record(root?.data) ??
-        record(root?.result) ??
-        root;
       // parsePresentation historically defaults missing slide arrays to [].
       // Keep an explicitly empty deck valid, but surface schema changes.
       if (!data || (!Array.isArray(data.slides) && !Array.isArray(data.pages)))
@@ -423,15 +440,17 @@ export class BrowserLessonCollector {
     environment: BrowserEnvironment,
     presentationId: string | null,
     strictPresentationId = false,
+    lessonId: string | null = null,
   ): [string, LessonWatch] | null {
     const candidates = [...this.#lessons.entries()].filter(
-      ([, watch]) => watch.environment === environment,
+      ([id, watch]) =>
+        watch.environment === environment && (!lessonId || id === lessonId),
     );
     if (presentationId) {
-      const exact = candidates.find(
+      const exact = candidates.filter(
         ([, watch]) => watch.presentationId === presentationId,
       );
-      if (exact) return exact;
+      if (exact.length) return exact.length === 1 ? exact[0]! : null;
       // Request-only diagnostics lack a body to bind a changed presentation.
       // Preserve the existing response fallback for teachers switching decks.
       if (
@@ -579,30 +598,34 @@ function isPresentationResponse(pathname: string): boolean {
   return pathname.toLowerCase().includes('presentation');
 }
 
-function looksLikePresentation(value: unknown): boolean {
-  return findPresentationRecord(value, 0) !== null;
+interface PresentationMatch {
+  data: Record<string, unknown>;
+  lessonIds: Set<string>;
 }
 
-function findPresentationRecord(
-  value: unknown,
-  depth: number,
-): Record<string, unknown> | null {
+function findPresentation(value: unknown, depth = 0): PresentationMatch | null {
   if (depth > 5 || value === null || typeof value !== 'object') return null;
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const match = findPresentationRecord(item, depth + 1);
-      if (match) return match;
+  const data = record(value);
+  let match: PresentationMatch | null = null;
+  if (data && (Array.isArray(data.slides) || Array.isArray(data.pages))) {
+    match = { data, lessonIds: new Set() };
+  } else {
+    for (const child of Array.isArray(value) ? value : Object.values(value)) {
+      match = findPresentation(child, depth + 1);
+      if (match) break;
     }
-    return null;
   }
-  const record = value as Record<string, unknown>;
-  if (Array.isArray(record.slides) || Array.isArray(record.pages))
-    return record;
-  for (const child of Object.values(record)) {
-    const match = findPresentationRecord(child, depth + 1);
-    if (match) return match;
+  if (match && data) {
+    for (const field of [
+      data.lessonId,
+      data.lesson_id,
+      record(data.lesson)?.id,
+    ]) {
+      const id = stringId(field);
+      if (id) match.lessonIds.add(id);
+    }
   }
-  return null;
+  return match;
 }
 
 function isCollectionResponse(pathname: string): boolean {
@@ -709,16 +732,6 @@ function helloLessonId(value: unknown): string | null {
   const message = record(value);
   if (!message || message.op !== 'hello') return null;
   return stringId(message.lessonid ?? message.lessonId ?? message.lesson_id);
-}
-
-function presentationIdFromResponse(value: unknown): string | null {
-  const root = record(value);
-  const data =
-    findPresentationRecord(value, 0) ??
-    record(root?.data) ??
-    record(root?.result) ??
-    root;
-  return stringId(data?.id ?? data?.presentationId ?? data?.presentation_id);
 }
 
 function reportLessonTitle(value: unknown): string {
