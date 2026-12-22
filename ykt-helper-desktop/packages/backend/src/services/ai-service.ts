@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import {
   ProblemType,
+  supportsAutomaticImages,
   type AiModelInfo,
   type AiProfileConfig,
   type AiProfileView,
@@ -214,7 +215,16 @@ export class AiService {
       profile = await this.activeProfile();
       this.#sessions.assertCurrent(turn);
       const recognized: string[] = [];
-      if (!customQuestion && turn.isNewSession) {
+      const useSlide = images.length > 0 || supportsAutomaticImages(profile);
+      if (
+        !customQuestion &&
+        !useSlide &&
+        !hasImageMessages(turn.messages) &&
+        (!problem.prompt.trim() || problem.prompt.trim() === '题目内容')
+      ) {
+        throw new Error('题目缺少文字题干，请配置支持图片的视觉模型。');
+      }
+      if (!customQuestion && turn.isNewSession && useSlide) {
         const image = await this.problemImage?.(problem);
         this.#sessions.assertCurrent(turn);
         if (image) {
@@ -458,6 +468,7 @@ export class AiService {
     if (!profile || !(await this.secrets.get(credentialKey(profile.id))))
       return null;
     const model = profile.ocrModel || profile.visionModel || profile.model;
+    if (!supportsAutomaticImages(profile, model)) return null;
     return {
       profileId: profile.id,
       model,
@@ -682,7 +693,8 @@ function parseModel(value: unknown): AiModelInfo | null {
     ownedBy: String(record.owned_by ?? record.ownedBy ?? '').trim(),
     created: finiteNumber(record.created),
     inputModalities: stringList(
-      record.input_modalities ??
+      record.inputModalities ??
+        record.input_modalities ??
         modalities?.input ??
         architecture?.input_modalities,
     ),

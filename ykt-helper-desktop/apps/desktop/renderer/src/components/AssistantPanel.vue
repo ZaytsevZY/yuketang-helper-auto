@@ -11,6 +11,7 @@ import {
 } from 'vue';
 import {
   ProblemType,
+  supportsAutomaticImages,
   type AiProfileView,
   type AnswerProposal,
   type AnswerValue,
@@ -1037,6 +1038,11 @@ function problemDraftKey(
 }
 
 function problemImageUrls(problem: ProblemContext): string[] {
+  const profile =
+    aiProfiles.value.find(
+      (item) => item.id === settings.value?.activeAiProfileId,
+    ) ?? aiProfiles.value[0];
+  if (profile && !supportsAutomaticImages(profile)) return [];
   const imageUrl = presentations.value
     .find((presentation) => presentation.id === problem.presentationId)
     ?.slides.find((slide) => slide.id === problem.slideId)?.imageUrl;

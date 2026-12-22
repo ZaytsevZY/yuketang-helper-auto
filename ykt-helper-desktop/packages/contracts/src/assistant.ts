@@ -32,6 +32,19 @@ export interface AiProfileConfig {
   readonly discoveredAt: string;
 }
 
+/** A fallback to the text model alone does not imply image support. */
+export function supportsAutomaticImages(
+  profile: AiProfileConfig,
+  model = profile.visionModel || profile.model,
+): boolean {
+  const inputs = profile.models.find(
+    (item) => item.id === model,
+  )?.inputModalities;
+  if (inputs?.length) return inputs.includes('image');
+  // Some compatible providers only publish model IDs.
+  return model !== profile.model || /vision|multimodal|[-_.]vl/i.test(model);
+}
+
 export interface AiProfileView extends AiProfileConfig {
   readonly hasApiKey: boolean;
 }

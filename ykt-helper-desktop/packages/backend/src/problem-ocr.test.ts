@@ -11,6 +11,7 @@ async function setup(
   failOcr = false,
   ocrText = '图中题目：哪个选项正确？\nA. 原图第一项\nB. 原图第二项',
   autoQuestionOcr = true,
+  textOnlyProfile = false,
 ) {
   const calls: AiProviderCompletionRequest[] = [];
   const provider: AiProviderPlugin = {
@@ -32,6 +33,12 @@ async function setup(
       ),
     complete: async (request) => {
       calls.push(request);
+      if (
+        textOnlyProfile &&
+        JSON.stringify(request.messages).includes('image_url')
+      ) {
+        throw new Error('Model only accepts text');
+      }
       if (request.model === 'ocr-model') {
         if (failOcr) throw new Error('OCR endpoint unavailable');
         return ocrText;
@@ -84,8 +91,8 @@ async function setup(
   await runtime.facade.updateAiProfileSelection({
     id: profiles[0]!.id,
     model: 'text-model',
-    visionModel: 'vision-model',
-    ocrModel: 'ocr-model',
+    visionModel: textOnlyProfile ? '' : 'vision-model',
+    ocrModel: textOnlyProfile ? '' : 'ocr-model',
     translationModel: 'text-model',
     temperature: null,
   });
@@ -298,5 +305,54 @@ describe('OCR classroom to AI prompt workflow', () => {
     expect(calls).toHaveLength(before);
     expect(await runtime.facade.listPresentations('lesson')).toHaveLength(1);
     await runtime.stop();
+  });
+  it('answers complete text without downloading or sending images for a text-only profile', async () => {
+    const { runtime, calls, prepareOcrImage } = await setup(
+      false,
+      undefined,
+      false,
+      true,
+    );
+    try {
+      const result = await runtime.facade.generateAnswerProposal({
+        problemId: 'problem',
+      });
+      expect(result).toMatchObject({
+        status: 'ready',
+        model: 'text-model',
+        contextSources: ['problem:problem'],
+      });
+      expect(prepareOcrImage).not.toHaveBeenCalled();
+      expect(calls).toHaveLength(1);
+      expect(JSON.stringify(calls[0]?.messages)).toContain('旧接口题干');
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it('keeps image capability metadata for a single multimodal model', async () => {
+    const { runtime, calls } = await setup(false, undefined, false);
+    try {
+      const [profile] = await runtime.facade.listAiProfiles();
+      expect(
+        profile?.models.find((model) => model.id === 'vision-model')
+          ?.inputModalities,
+      ).toContain('image');
+      await runtime.facade.updateAiProfileSelection({
+        id: profile!.id,
+        model: 'vision-model',
+        visionModel: '',
+        ocrModel: 'ocr-model',
+        translationModel: '',
+        temperature: null,
+      });
+      const result = await runtime.facade.generateAnswerProposal({
+        problemId: 'problem',
+      });
+      expect(result.contextSources).toContain('problem-slide:slide');
+      expect(JSON.stringify(calls.at(-1)?.messages)).toContain('image_url');
+    } finally {
+      await runtime.stop();
+    }
   });
 });

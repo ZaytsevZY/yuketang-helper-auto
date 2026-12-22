@@ -380,46 +380,62 @@ describe('LLM automation settings', () => {
     );
   });
 
-  it('always sends the problem slide from the problem-page AI entry', async () => {
-    const { panel, api, problem, emit } = setupPanel({
-      aiCaptureCurrentPage: true,
-    });
-    const imageUrl = 'https://example.test/problem-slide.png';
-    panel.presentations.value = [
-      {
-        id: problem.presentationId,
-        lessonId: problem.lessonId,
-        title: '题目课件',
-        width: 1920,
-        height: 1080,
-        slides: [
-          {
-            id: problem.slideId,
-            index: 0,
-            title: '题目页',
-            imageUrl,
-            problem,
-          },
-        ],
-      },
-    ];
-    panel.selectedProblemId.value = problem.id;
-    panel.aiSlideSelection.value = ['unrelated-slide'];
-    await nextTick();
+  it.each([true, false])(
+    'attaches the problem slide only when the selected model supports images (%s)',
+    async (vision) => {
+      const { panel, api, problem, emit } = setupPanel({
+        aiCaptureCurrentPage: true,
+      });
+      panel.aiProfiles.value = [
+        {
+          id: 'profile-1',
+          model: 'shared',
+          visionModel: 'shared',
+          models: [
+            {
+              id: 'shared',
+              inputModalities: vision ? ['text', 'image'] : ['text'],
+            },
+          ],
+        },
+      ];
+      const imageUrl = 'https://example.test/problem-slide.png';
+      panel.presentations.value = [
+        {
+          id: problem.presentationId,
+          lessonId: problem.lessonId,
+          title: '题目课件',
+          width: 1920,
+          height: 1080,
+          slides: [
+            {
+              id: problem.slideId,
+              index: 0,
+              title: '题目页',
+              imageUrl,
+              problem,
+            },
+          ],
+        },
+      ];
+      panel.selectedProblemId.value = problem.id;
+      panel.aiSlideSelection.value = ['unrelated-slide'];
+      await nextTick();
 
-    panel.openAiForProblem();
-    await panel.analyzeProblem(false);
+      panel.openAiForProblem();
+      await panel.analyzeProblem(false);
 
-    expect(emit).toHaveBeenCalledWith('selectPage', 'ai');
-    expect(api.generateAnswerProposal).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        problemId: problem.id,
-        imageUrls: [imageUrl],
-        imageSource: 'slide',
-        captureCurrentPage: false,
-      }),
-    );
-  });
+      expect(emit).toHaveBeenCalledWith('selectPage', 'ai');
+      expect(api.generateAnswerProposal).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          problemId: problem.id,
+          imageUrls: vision ? [imageUrl] : [],
+          ...(vision ? { imageSource: 'slide' } : {}),
+          captureCurrentPage: false,
+        }),
+      );
+    },
+  );
 
   it('turns off managed submission when automatic generation is disabled', async () => {
     const { panel } = setupPanel({
