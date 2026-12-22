@@ -394,7 +394,9 @@ describe('M4 backend active client', () => {
               failurePhase: 'lesson-token-refresh',
               environment: BrowserEnvironment.Standard,
               lessonId: '7',
-              submitError: 'Yuketang request failed with code 50004.',
+              submitError: expect.stringContaining(
+                'Yuketang request failed with code 50004.',
+              ),
               refreshError: 'Yuketang request failed with HTTP 400.',
               submissionRoute: 'answer',
               refreshOperation: 'checkin',

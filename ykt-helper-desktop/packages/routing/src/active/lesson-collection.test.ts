@@ -117,3 +117,103 @@ describe('PPT collection diagnostics', () => {
     expect(collector.getCollectionStatus('lesson-1')?.phase).toBe('ready');
   });
 });
+
+describe('live presentation routing', () => {
+  const host = 'https://www.yuketang.cn/api/v3/lesson';
+  const nested = (lessonId: string, id: string) =>
+    JSON.stringify({
+      data: { lessonId, current: { id, slides: [{ id: 'slide-1' }] } },
+    });
+
+  it('does not attach a nested response from another classroom to an active watcher', async () => {
+    const collector = new BrowserLessonCollector();
+    const received = vi.fn();
+    collector.watchLesson('standard', 'lesson-a', null, received);
+    await collector.observeHttp({
+      url: host + '/current',
+      statusCode: 200,
+      body: nested('lesson-b', 'deck-b'),
+    });
+    expect(received).not.toHaveBeenCalled();
+    const second = vi.fn();
+    collector.watchLesson('standard', 'lesson-b', null, second);
+    expect(second).toHaveBeenCalledWith(
+      expect.objectContaining({
+        presentation: expect.objectContaining({
+          lessonId: 'lesson-b',
+          id: 'deck-b',
+        }),
+      }),
+    );
+  });
+
+  it('retains another classroom’s pending response after replaying the first', async () => {
+    const collector = new BrowserLessonCollector();
+    for (const name of ['a', 'b']) {
+      await collector.observeHttp({
+        url: host + '/current?lesson_id=lesson-' + name,
+        statusCode: 200,
+        body: nested('lesson-' + name, 'deck-' + name),
+      });
+    }
+    const first = vi.fn();
+    const second = vi.fn();
+    collector.watchLesson('standard', 'lesson-a', 'deck-a', first);
+    collector.watchLesson('standard', 'lesson-b', 'deck-b', second);
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).toHaveBeenCalledOnce();
+  });
+
+  it('does not replay consumed or expired responses on later registrations', async () => {
+    const collector = new BrowserLessonCollector();
+    const received = vi.fn();
+    const start = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(start);
+    try {
+      for (const lesson of ['a', 'b']) {
+        await collector.observeHttp({
+          url: host + '/current',
+          statusCode: 200,
+          body: nested(lesson, 'deck'),
+        });
+      }
+      collector.watchLesson('standard', 'a', null, received);
+      collector.watchLesson('standard', 'a', null, received);
+      now.mockReturnValue(start + 30_000);
+      collector.watchLesson('standard', 'b', null, received);
+      expect(received).toHaveBeenCalledOnce();
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('uses a numeric lesson ID to distinguish two live watchers sharing a deck', async () => {
+    const collector = new BrowserLessonCollector();
+    const first = vi.fn();
+    const second = vi.fn();
+    collector.watchLesson('standard', '1', 'deck', first);
+    collector.watchLesson('standard', '2', 'deck', second);
+    await collector.observeHttp({
+      url: host + '/current',
+      statusCode: 200,
+      body: JSON.stringify({
+        result: [{ lesson_id: 2, current: { id: 'deck', slides: [] } }],
+      }),
+    });
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledOnce();
+  });
+
+  it('discards conflicting URL and response lesson IDs even before registration', async () => {
+    const collector = new BrowserLessonCollector();
+    await collector.observeHttp({
+      url: host + '/current?lesson_id=lesson-a',
+      statusCode: 200,
+      body: nested('lesson-b', 'deck'),
+    });
+    const received = vi.fn();
+    collector.watchLesson('standard', 'lesson-a', null, received);
+    collector.watchLesson('standard', 'lesson-b', null, received);
+    expect(received).not.toHaveBeenCalled();
+  });
+});

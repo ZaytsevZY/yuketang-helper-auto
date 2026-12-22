@@ -10,6 +10,7 @@ import {
   type Lesson,
   type Presentation,
   type ProblemContext,
+  type ProblemOcr,
   type SubmissionResult,
   type UserProfile,
 } from '@ykt/contracts';
@@ -65,8 +66,17 @@ export class ActiveLessonService {
     private readonly storage: AppDataStore,
     private readonly clock: Clock = systemClock,
     private readonly onNotice: (notice: ClassroomNotice) => void = () => {},
+    private readonly onPresentation: (
+      presentation: Presentation,
+    ) => void = () => {},
+    getOcr?: (problem: ProblemContext) => ProblemOcr | undefined,
   ) {
-    this.#problems = new ProblemService(repository, clock, this.#answers);
+    this.#problems = new ProblemService(
+      repository,
+      clock,
+      this.#answers,
+      getOcr,
+    );
     this.#stopArchivedCollection = this.client.onArchivedPresentation(
       (observation) => this.applyArchivedPresentation(observation),
     );
@@ -184,7 +194,7 @@ export class ActiveLessonService {
 
   async submitAnswer(input: AnswerInput): Promise<SubmissionResult> {
     const problem = this.#problems.getProblem(input.problemId);
-    const validation = this.#problems.validateAnswerFormat(input);
+    const validation = this.#problems.validateAnswer(input);
     if (!validation.valid || !validation.normalizedAnswer) {
       throw new YuketangError({
         code: ErrorCode.InvalidArgument,
@@ -523,6 +533,7 @@ export class ActiveLessonService {
       },
     });
     await this.replayPendingUnlocks(lessonId);
+    this.onPresentation(presentation);
     await this.replayPendingPublishes(lessonId);
   }
 

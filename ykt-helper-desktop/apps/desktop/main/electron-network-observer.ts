@@ -637,7 +637,11 @@ function isLessonDataResponseUrl(value: string): boolean {
     return false;
   const { pathname } = url;
   return (
-    (pathname.includes('presentation') && pathname.includes('fetch')) ||
+    (pathname.includes('presentation') &&
+      (pathname.includes('/api/') ||
+        pathname.includes('fetch') ||
+        url.searchParams.has('presentation_id'))) ||
+    /\/lesson\/.*(?:detail|current|slides)/i.test(pathname) ||
     isClassroomReportResponse(pathname)
   );
 }
@@ -663,8 +667,10 @@ function isCapturableResponse(
   captureBinaryBodies: boolean,
 ): boolean {
   return (
-    ['XHR', 'Fetch'].includes(response.resourceType) &&
-    (captureBinaryBodies || /json|text|javascript|xml/i.test(response.mimeType))
+    isLessonDataResponseUrl(response.url) ||
+    (['XHR', 'Fetch'].includes(response.resourceType) &&
+      (captureBinaryBodies ||
+        /json|text|javascript|xml/i.test(response.mimeType)))
   );
 }
 

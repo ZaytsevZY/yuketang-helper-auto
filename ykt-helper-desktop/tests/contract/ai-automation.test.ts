@@ -380,46 +380,62 @@ describe('LLM automation settings', () => {
     );
   });
 
-  it('always sends the problem slide from the problem-page AI entry', async () => {
-    const { panel, api, problem, emit } = setupPanel({
-      aiCaptureCurrentPage: true,
-    });
-    const imageUrl = 'https://example.test/problem-slide.png';
-    panel.presentations.value = [
-      {
-        id: problem.presentationId,
-        lessonId: problem.lessonId,
-        title: '题目课件',
-        width: 1920,
-        height: 1080,
-        slides: [
-          {
-            id: problem.slideId,
-            index: 0,
-            title: '题目页',
-            imageUrl,
-            problem,
-          },
-        ],
-      },
-    ];
-    panel.selectedProblemId.value = problem.id;
-    panel.aiSlideSelection.value = ['unrelated-slide'];
-    await nextTick();
+  it.each([true, false])(
+    'attaches the problem slide only when the selected model supports images (%s)',
+    async (vision) => {
+      const { panel, api, problem, emit } = setupPanel({
+        aiCaptureCurrentPage: true,
+      });
+      panel.aiProfiles.value = [
+        {
+          id: 'profile-1',
+          model: 'shared',
+          visionModel: 'shared',
+          models: [
+            {
+              id: 'shared',
+              inputModalities: vision ? ['text', 'image'] : ['text'],
+            },
+          ],
+        },
+      ];
+      const imageUrl = 'https://example.test/problem-slide.png';
+      panel.presentations.value = [
+        {
+          id: problem.presentationId,
+          lessonId: problem.lessonId,
+          title: '题目课件',
+          width: 1920,
+          height: 1080,
+          slides: [
+            {
+              id: problem.slideId,
+              index: 0,
+              title: '题目页',
+              imageUrl,
+              problem,
+            },
+          ],
+        },
+      ];
+      panel.selectedProblemId.value = problem.id;
+      panel.aiSlideSelection.value = ['unrelated-slide'];
+      await nextTick();
 
-    panel.openAiForProblem();
-    await panel.analyzeProblem(false);
+      panel.openAiForProblem();
+      await panel.analyzeProblem(false);
 
-    expect(emit).toHaveBeenCalledWith('selectPage', 'ai');
-    expect(api.generateAnswerProposal).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        problemId: problem.id,
-        imageUrls: [imageUrl],
-        imageSource: 'slide',
-        captureCurrentPage: false,
-      }),
-    );
-  });
+      expect(emit).toHaveBeenCalledWith('selectPage', 'ai');
+      expect(api.generateAnswerProposal).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          problemId: problem.id,
+          imageUrls: vision ? [imageUrl] : [],
+          ...(vision ? { imageSource: 'slide' } : {}),
+          captureCurrentPage: false,
+        }),
+      );
+    },
+  );
 
   it('turns off managed submission when automatic generation is disabled', async () => {
     const { panel } = setupPanel({
@@ -453,6 +469,147 @@ describe('LLM automation settings', () => {
     await vi.runAllTimersAsync();
 
     expect(api.generateAnswerProposal).toHaveBeenCalledOnce();
+  });
+});
+
+describe('question text and option labels', () => {
+  it('shows OCR choices with their letters and keeps manual confirmation when OCR replaces raw text', async () => {
+    const { panel, problem } = setupPanel({});
+    panel.selectedProblemId.value = problem.id;
+    await nextTick();
+    panel.validation.value = {
+      valid: true,
+      issues: [],
+      normalizedAnswer: ['A'],
+    };
+    panel.confirmed.value = true;
+    panel.submissionMessage.value = '已确认';
+    panel.problems.value = [
+      {
+        ...problem,
+        ocr: {
+          status: 'ready',
+          text: '题干\nB. 乙\nA. 甲',
+          message: 'ready',
+          prompt: '题干',
+          options: [
+            { key: 'A', text: '甲' },
+            { key: 'B', text: '乙' },
+          ],
+        },
+      },
+    ];
+    await nextTick();
+    expect(panel.displayedQuestion.value.options).toEqual([
+      { key: 'A', text: '甲' },
+      { key: 'B', text: '乙' },
+    ]);
+    expect(panel.displayedQuestion.value.prompt).toBe('题干');
+    expect(panel.validation.value?.valid).toBe(true);
+    expect(panel.confirmed.value).toBe(true);
+    expect(panel.submissionMessage.value).toBe('已确认');
+    panel.chooseOption('B'.charCodeAt(0) - 65);
+    expect(panel.answerDraft.value).toBe('B');
+    panel.problems.value = [
+      {
+        ...problem,
+        ocr: {
+          status: 'ready',
+          text: '冲突',
+          message: 'ready',
+          prompt: '冲突',
+          options: [],
+          optionMappingIssue: 'OCR 字母冲突',
+        },
+      },
+    ];
+    await nextTick();
+    expect(panel.answerDraft.value).toBe('B');
+    expect(
+      panel.displayedQuestion.value.options.map((o: { key: string }) => o.key),
+    ).toEqual(['A', 'B', 'C', 'D']);
+    panel.chooseOption(0);
+    expect(panel.answerDraft.value).toBe('A');
+  });
+
+  it.each(['failed', 'unavailable', 'running', 'queued', 'ready'])(
+    'keeps manual ABCD for %s OCR without options',
+    async (status) => {
+      const { panel, api, problem } = setupPanel({});
+      panel.problems.value = [
+        {
+          ...problem,
+          options: [],
+          ocr: { status, text: '', message: '', options: [] },
+        },
+      ];
+      panel.selectedProblemId.value = problem.id;
+      await nextTick();
+      expect(
+        panel.displayedQuestion.value.options.map(
+          (o: { key: string }) => o.key,
+        ),
+      ).toEqual(['A', 'B', 'C', 'D']);
+      panel.chooseOption(3);
+      await nextTick();
+      await panel.validateAnswer();
+      panel.confirmed.value = true;
+      await panel.submitAnswer();
+      expect(api.submitAnswer).toHaveBeenCalledExactlyOnceWith({
+        problemId: problem.id,
+        answer: 'D',
+      });
+      expect(problem.options).toHaveLength(2);
+    },
+  );
+  it('keeps server labels, supports multiple choice and never adds buttons to blanks', async () => {
+    const { panel, problem } = setupPanel({});
+    panel.selectedProblemId.value = problem.id;
+    panel.problems.value = [
+      {
+        ...problem,
+        type: ProblemType.MultipleChoice,
+        options: ['甲', '乙', '丙', '丁', '戊'],
+      },
+    ];
+    await nextTick();
+    expect(panel.displayedQuestion.value.options[4]).toEqual({
+      key: 'E',
+      text: '戊',
+    });
+    panel.chooseOption(3);
+    panel.chooseOption(0);
+    expect(panel.answerDraft.value).toBe('AD');
+    panel.problems.value = [
+      { ...problem, type: ProblemType.FillBlank, options: [] },
+    ];
+    await nextTick();
+    expect(panel.displayedQuestion.value.options).toEqual([]);
+  });
+  it('permits immediate submission after manual confirmation of mismatched server options', async () => {
+    const { panel, api, problem } = setupPanel({});
+    panel.selectedProblemId.value = problem.id;
+    panel.problems.value = [
+      { ...problem, optionMappingIssue: '映射异常', options: [] },
+    ];
+    await nextTick();
+    panel.chooseOption(2);
+    await nextTick();
+    api.validateAnswer.mockResolvedValue({
+      valid: false,
+      issues: ['映射异常'],
+      normalizedAnswer: ['C'],
+    });
+    await panel.validateAnswer();
+    panel.confirmed.value = true;
+    expect(panel.canSubmit.value).toBe(false);
+    panel.allowOcrMappingMismatch.value = true;
+    await panel.submitAnswer();
+    expect(api.submitAnswer).toHaveBeenCalledExactlyOnceWith({
+      problemId: problem.id,
+      answer: 'C',
+      allowOcrMappingMismatch: true,
+    });
   });
 });
 

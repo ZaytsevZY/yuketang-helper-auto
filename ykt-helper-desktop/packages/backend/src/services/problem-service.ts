@@ -3,6 +3,7 @@ import {
   YuketangError,
   type AnswerInput,
   type ProblemContext,
+  type ProblemOcr,
   type ValidationResult,
 } from '@ykt/contracts';
 
@@ -15,6 +16,9 @@ export class ProblemService {
     private readonly repository: LessonRepository,
     private readonly clock: Clock = systemClock,
     private readonly answers = new AnswerService(),
+    private readonly getOcr?: (
+      problem: ProblemContext,
+    ) => ProblemOcr | undefined,
   ) {}
 
   getProblem(problemId: string): ProblemContext {
@@ -29,17 +33,24 @@ export class ProblemService {
         message: `Problem ${problemId} was not found.`,
       });
     }
-    return problem;
+    const ocr = this.getOcr?.(problem);
+    return ocr ? { ...problem, ocr } : problem;
   }
 
   validateAnswer(input: AnswerInput): ValidationResult {
-    return this.validateAnswerFormat(input);
+    return this.answers.validate(
+      this.getProblem(input.problemId),
+      input.answer,
+      input.allowOcrMappingMismatch === true,
+      input.confirmedBy,
+    );
   }
 
   validateAnswerFormat(input: AnswerInput): ValidationResult {
     return this.answers.validateFormat(
       this.getProblem(input.problemId),
       input.answer,
+      input.allowOcrMappingMismatch === true,
     );
   }
 

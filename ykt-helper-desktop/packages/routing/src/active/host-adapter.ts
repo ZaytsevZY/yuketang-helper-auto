@@ -13,6 +13,7 @@ import type {
   CheckinResult,
   HostAdapter,
 } from './types.js';
+import { parseProblemOptions } from './problem-options.js';
 
 const ADAPTERS = {
   [BrowserEnvironment.Standard]: createAdapter(
@@ -187,8 +188,7 @@ function parseProblem(
   if (!problem) return null;
   const id = stringId(problem.problemId ?? problem.problem_id ?? problem.id);
   if (!id) return null;
-  const options =
-    array(problem.options ?? problem.answers)?.map(optionText) ?? [];
+  const options = parseProblemOptions(problem.options ?? problem.answers);
   // Plain-text protocol only. Encrypted content needs its original markers and
   // URL-bound font metadata; rendering a font does not decode prompt/options for
   // AI or text export. See docs/font-policy.md before extending this adapter.
@@ -201,7 +201,7 @@ function parseProblem(
       problem.problemType ?? problem.problem_type ?? problem.type,
     ),
     prompt: stringValue(problem.prompt ?? problem.content ?? problem.body),
-    options,
+    ...options,
     blanks: array(problem.blanks)?.map(stringValue) ?? [],
     result: parseAnswer(problem.result),
   };
@@ -226,7 +226,11 @@ function problemType(value: unknown): ProblemType {
 }
 
 function parseAnswer(value: unknown): AnswerValue | null {
-  if (Array.isArray(value) && value.every((item) => typeof item === 'string')) {
+  if (
+    Array.isArray(value) &&
+    value.some((item) => typeof item === 'string' && item.trim()) &&
+    value.every((item) => typeof item === 'string')
+  ) {
     return value;
   }
   const answer = record(value);
@@ -235,13 +239,6 @@ function parseAnswer(value: unknown): AnswerValue | null {
     content: answer.content,
     pics: array(answer.pics)?.map(stringValue) ?? [],
   };
-}
-
-function optionText(value: unknown): string {
-  const option = record(value);
-  return option
-    ? stringValue(option.content ?? option.text ?? option.value)
-    : stringValue(value);
 }
 
 function unwrap(value: unknown): Record<string, unknown> {

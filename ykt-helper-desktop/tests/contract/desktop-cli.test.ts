@@ -448,6 +448,21 @@ describe('CLI command parity', () => {
     expect(result.customPrompt).toBe('解释这道题');
   });
 
+  it.each([CliRpcMethod.AiAsk, CliRpcMethod.AnswerPropose])(
+    'lets the backend choose automatic slide context for %s',
+    async (method) => {
+      const generateAnswerProposal = vi.fn(async (input: unknown) => input);
+      const handler = handlerFor({ generateAnswerProposal });
+      await handler(method, { problemId: 'p', prompt: '分析' });
+      expect(generateAnswerProposal).toHaveBeenCalledWith(
+        expect.objectContaining({ problemId: 'p' }),
+      );
+      expect(generateAnswerProposal.mock.calls[0]![0]).not.toHaveProperty(
+        'imageUrls',
+      );
+    },
+  );
+
   it('prepares explicitly attached images for AI questions', async () => {
     const generateAnswerProposal = vi.fn(async (input: unknown) => input);
     const prepareImage = vi.fn(async (url: string) => `prepared:${url}`);

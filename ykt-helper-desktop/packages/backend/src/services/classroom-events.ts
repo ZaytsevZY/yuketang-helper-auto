@@ -122,7 +122,9 @@ function normalizeOp(message: Record<string, unknown>): string {
     .replace(/[^a-z0-9]/g, '');
 }
 
-export function findEntity(message: Record<string, unknown>): Record<string, unknown> {
+export function findEntity(
+  message: Record<string, unknown>,
+): Record<string, unknown> {
   const queue: unknown[] = [message];
   const visited = new Set<object>();
   let fallback = message;
@@ -207,7 +209,11 @@ function findNestedText(
 }
 
 function answerValue(value: unknown): AnswerValue | null {
-  if (Array.isArray(value) && value.every((item) => typeof item === 'string')) {
+  if (
+    Array.isArray(value) &&
+    value.some((item) => typeof item === 'string' && item.trim()) &&
+    value.every((item) => typeof item === 'string')
+  ) {
     return [...value];
   }
   const answer = record(value);

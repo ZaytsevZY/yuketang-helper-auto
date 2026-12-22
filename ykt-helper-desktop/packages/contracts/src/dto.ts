@@ -36,6 +36,7 @@ export interface Problem {
   type: ProblemType;
   prompt: string;
   options: readonly string[];
+  optionMappingIssue?: string;
   blanks: readonly string[];
   result: AnswerValue | null;
 }
@@ -58,9 +59,19 @@ export interface Presentation {
 }
 
 export interface ProblemContext extends Problem {
+  ocr?: ProblemOcr;
   status: 'locked' | 'available' | 'answered' | 'expired';
   unlockedAt: number | null;
   deadlineAt: number | null;
+}
+
+export interface ProblemOcr {
+  status: 'queued' | 'running' | 'ready' | 'failed' | 'unavailable';
+  text: string;
+  message: string;
+  prompt?: string;
+  options?: readonly { key: string; text: string }[];
+  optionMappingIssue?: string;
 }
 
 export interface AnswerInput {
@@ -70,6 +81,7 @@ export interface AnswerInput {
   idempotencyKey?: string;
   proposalId?: string;
   confirmedBy?: 'user' | 'agent';
+  allowOcrMappingMismatch?: boolean;
 }
 
 export interface AnswerProposalOutcome {

@@ -265,18 +265,9 @@ async function dispatch(
       return askAi(context, input, desktop);
     case CliRpcMethod.AnswerPropose: {
       const problemId = stringValue(input.problemId, 'problem id');
-      const problem = await facade.getProblem(problemId);
-      const presentations = await facade.listPresentations(problem.lessonId);
-      const slide = presentations
-        .flatMap((presentation) => presentation.slides)
-        .find((item) => item.id === problem.slideId);
-      const imageUrls = slide?.imageUrl
-        ? [await context.prepareImage(slide.imageUrl)]
-        : [];
       const customPrompt = optionalString(input.customPrompt);
       return facade.generateAnswerProposal({
         problemId,
-        imageUrls,
         ...(customPrompt ? { customPrompt } : {}),
       });
     }
@@ -461,20 +452,23 @@ async function askAi(
       explicitImages.map((url) => context.prepareImage(url)),
     );
     imageSource = 'slide';
-  } else if (problemId) {
-    const problem = await facade.getProblem(problemId);
-    const presentations = await facade.listPresentations(problem.lessonId);
-    const slide = presentations
-      .flatMap((presentation) => presentation.slides)
-      .find((item) => item.id === problem.slideId);
-    if (slide?.imageUrl) {
-      imageUrls = [await context.prepareImage(slide.imageUrl)];
-      imageSource = 'slide';
+  } else if (captureCurrentPage) {
+    // The backend resolves the problem slide with the active profile. Keep
+    // page capture a fallback only when no problem slide exists.
+    const problem = problemId ? await facade.getProblem(problemId) : null;
+    const hasSlide =
+      problem &&
+      (await facade.listPresentations(problem.lessonId)).some(
+        (deck) =>
+          deck.id === problem.presentationId &&
+          deck.slides.some(
+            (slide) => slide.id === problem.slideId && slide.imageUrl,
+          ),
+      );
+    if (!hasSlide) {
+      imageUrls = [await desktop().captureCurrentPage()];
+      imageSource = 'browser-page';
     }
-  }
-  if (imageUrls.length === 0 && captureCurrentPage) {
-    imageUrls = [await desktop().captureCurrentPage()];
-    imageSource = 'browser-page';
   }
 
   return facade.generateAnswerProposal({
