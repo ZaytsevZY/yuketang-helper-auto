@@ -70,6 +70,36 @@ function fixture() {
 }
 
 describe('automatic problem OCR', () => {
+  it('does not enqueue for a different active OCR profile or model', async () => {
+    const f = fixture();
+    for (const expected of [
+      { profileId: 'other', model: 'ocr' },
+      { profileId: 'profile', model: 'other' },
+    ]) {
+      expect(await f.service.text(f.problem, expected)).toBeNull();
+    }
+    expect(f.recognize).not.toHaveBeenCalled();
+    f.service.stop();
+  });
+
+  it('ignores a late OCR result after the same slide is bound to a new model', async () => {
+    const f = fixture();
+    const pending =
+      Promise.withResolvers<Awaited<ReturnType<typeof f.recognize>>>();
+    f.recognize.mockReturnValueOnce(pending.promise);
+    const first = f.service.text(f.problem);
+    await vi.waitFor(() => expect(f.recognize).toHaveBeenCalledOnce());
+    f.setRecipe({
+      profileId: 'profile',
+      model: 'second',
+      identity: 'profile:second',
+    });
+    expect(await f.service.text(f.problem)).toContain('图片题干');
+    pending.resolve({ profileId: 'profile', model: 'ocr', text: 'stale' });
+    expect(await first).toBeNull();
+    f.service.stop();
+  });
+
   it('deduplicates repeated collection and analysis and reuses persistent cache across signed URL renewal and restart', async () => {
     const f = fixture();
     await f.service.enqueuePresentation(f.presentation);

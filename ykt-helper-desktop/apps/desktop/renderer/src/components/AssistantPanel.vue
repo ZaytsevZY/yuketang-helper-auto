@@ -2662,7 +2662,7 @@ function clamp(value: number, min: number, max: number): number {
             <div class="problem-context compact-context">
               <p v-if="assignmentAiContext">{{ assignmentAiContext.title }}</p>
               <p v-else-if="selectedProblem">
-                {{ selectedProblem.prompt || '题干主要位于课件图片中。' }}
+                {{ displayedQuestion.prompt || '题干主要位于课件图片中。' }}
               </p>
               <p v-else>课件图片问答</p>
               <small>
@@ -2677,7 +2677,10 @@ function clamp(value: number, min: number, max: number): number {
                     ? `${selectedAiImages.length} 张课件图${hasSlideQuestionContext ? ' · 使用 VLM' : ''}`
                     : captureCurrentBrowserPage
                       ? '当前网页截图'
-                      : '纯文本'
+                      : !assignmentAiContext &&
+                          selectedProblem?.ocr?.status === 'ready'
+                        ? 'OCR 题面 · 纯文本推理'
+                        : '纯文本'
                 }}
               </small>
             </div>
@@ -3342,7 +3345,10 @@ function clamp(value: number, min: number, max: number): number {
                   <label class="capability-row">
                     <span>
                       <strong>VLM</strong>
-                      <small>含图片的题目分析</small>
+                      <small
+                        >含图片的题目分析。仅用 OCR 文字推理时，选择与 LLM
+                        相同的纯文本模型。</small
+                      >
                     </span>
                     <select
                       v-model="aiProfileSelections[profile.id]!.visionModel"
