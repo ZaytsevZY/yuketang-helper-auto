@@ -51,6 +51,86 @@ function fixture() {
 }
 
 describe('independent floating tools', () => {
+  it('delivers only the latest navigation once to the intended native view', () => {
+    const f = fixture();
+    const navigation = {
+      kind: 'problem' as const,
+      environment: 'standard' as const,
+      lessonId: 'lesson',
+      problemId: 'second',
+    };
+    f.manager.control({ action: 'open', id: 'problems' });
+    f.manager.control({
+      action: 'open',
+      id: 'ai',
+      navigation: { ...navigation, problemId: 'first' },
+    });
+    const old = f.state('ai').navigationId!;
+    f.manager.control({ action: 'open', id: 'ai', navigation });
+    const id = f.state('ai').navigationId!;
+    const target = f.views.get('ai')!.webContents as never;
+    expect(JSON.stringify(f.manager.snapshot())).not.toContain('second');
+    expect(f.manager.takeNavigation(target, old)).toBeUndefined();
+    expect(
+      f.manager.takeNavigation(
+        f.views.get('problems')!.webContents as never,
+        id,
+      ),
+    ).toBeUndefined();
+    expect(f.manager.takeNavigation(target, id)).toEqual(navigation);
+    expect(f.manager.takeNavigation(target, id)).toBeUndefined();
+    expect(
+      isToolPanelAction({ action: 'open', id: 'settings', navigation }),
+    ).toBe(false);
+    expect(
+      isToolPanelAction({
+        action: 'open',
+        id: 'ai',
+        navigation: { ...navigation, problemId: null },
+      }),
+    ).toBe(false);
+  });
+  it.each(['close', 'hide-all'] as const)(
+    'discards pending navigation on %s',
+    (action) => {
+      const f = fixture();
+      f.manager.control({
+        action: 'open',
+        id: 'ai',
+        navigation: {
+          kind: 'problem',
+          environment: 'pro',
+          lessonId: 'lesson',
+          problemId: 'question',
+        },
+      });
+      const id = f.state('ai').navigationId!;
+      f.manager.control(action === 'close' ? { action, id: 'ai' } : { action });
+      f.manager.control({ action: 'open', id: 'ai' });
+      expect(f.state('ai').navigationId).toBeUndefined();
+      expect(
+        f.manager.takeNavigation(f.views.get('ai')!.webContents as never, id),
+      ).toBeUndefined();
+    },
+  );
+
+  it('rejects malformed and cross-tool navigation payloads', () => {
+    const slides = {
+      kind: 'slides',
+      environment: 'standard',
+      lessonId: 'lesson',
+      presentationId: 'deck',
+      slideIds: ['s'],
+    };
+    const valid = (navigation: unknown, id = 'ai') =>
+      isToolPanelAction({ action: 'open', id, navigation });
+    expect(valid(slides)).toBe(true);
+    expect(valid(slides, 'courseware')).toBe(false);
+    expect(valid({ ...slides, environment: 'unknown' })).toBe(false);
+    for (const slideIds of [[], [''], ['s', 's'], [42]])
+      expect(valid({ ...slides, slideIds })).toBe(false);
+  });
+
   it('opens several tools independently and reuses closed views to preserve local drafts', () => {
     const f = fixture();
     f.manager.prepare();

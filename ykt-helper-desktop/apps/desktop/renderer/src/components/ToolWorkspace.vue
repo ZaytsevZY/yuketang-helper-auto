@@ -11,6 +11,7 @@ import {
   ToolPanelIds,
   type BrowserState,
   type RuntimeStatus,
+  type PanelNavigation,
   type ToolPanelAction,
   type ToolPanelId,
   type WorkspacePage,
@@ -31,12 +32,12 @@ const browser = ref<BrowserState>();
 const runtime = ref<RuntimeStatus>();
 const error = ref('');
 const profileAvailable = ref<boolean | null>(null);
-const page = ref<WorkspacePage>(
+const page = computed<WorkspacePage>(() =>
   props.panelId === 'tools' || props.panelId === 'network'
     ? 'classroom'
     : props.panelId,
 );
-const previousPage = ref<WorkspacePage>();
+
 const state = computed(() =>
   browser.value?.panels?.find((panel) => panel.id === props.panelId),
 );
@@ -60,6 +61,7 @@ const componentProps = computed(() =>
     ? {}
     : {
         page: page.value,
+        navigationId: state.value?.navigationId,
         environment: browser.value?.environment ?? BrowserEnvironment.Standard,
         runtime: runtime.value,
         browserUrl: browser.value?.url,
@@ -91,21 +93,22 @@ async function control(command: ToolPanelAction): Promise<void> {
 }
 const open = (id: ToolPanelId) => control({ action: 'open', id });
 const close = () => control({ action: 'close', id: props.panelId });
-function selectPage(next: WorkspacePage): void {
-  // Related actions (e.g. explaining an assignment) retain their local context.
-  // Standalone tools are opened from the launcher into their own cached view.
-  if (next !== page.value) previousPage.value = page.value;
-  page.value = next;
+function selectPage(id: WorkspacePage, navigation?: PanelNavigation): void {
+  void control(
+    navigation ? { action: 'open', id, navigation } : { action: 'open', id },
+  );
 }
 onMounted(async () => {
   unsubscribe = window.yuketang.onBrowserStateChanged((value) => {
     browser.value = value;
   });
   try {
-    [browser.value, runtime.value] = await Promise.all([
+    const [initial, status] = await Promise.all([
       window.yuketang.getBrowserState(),
       window.yuketang.getRuntimeStatus(),
     ]);
+    browser.value ??= initial;
+    runtime.value = status;
   } catch {
     error.value = '无法读取工作区状态，请重新打开工具。';
   }
@@ -179,18 +182,7 @@ onUnmounted(() => {
         @reveal-notice="open('tools')"
       />
     </template>
-    <template v-else>
-      <button
-        v-if="previousPage"
-        class="related-page-back"
-        type="button"
-        @click="
-          page = previousPage;
-          previousPage = undefined;
-        "
-      >
-        返回{{ toolLabels[previousPage] }}
-      </button>
+    <template v-else-if="browser">
       <KeepAlive>
         <component
           :is="activeComponent"

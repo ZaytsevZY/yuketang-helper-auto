@@ -96,12 +96,18 @@ function statusLabel(status: ProblemContext['status']): string {
             {{ statusLabel(choice.problem.status) }}
           </span>
         </span>
-        <span class="problem-prompt">
+        <span
+          class="problem-prompt"
+          :title="choice.prompt || choice.slide?.title"
+        >
           {{ choice.prompt || choice.slide?.title || '题干位于课件图片中' }}
         </span>
         <small v-if="choice.problem.ocr?.status === 'ready'">OCR 题目</small>
         <small :title="choice.problem.id">ID {{ choice.problem.id }}</small>
-        <small v-if="choice.presentation?.title">
+        <small
+          v-if="choice.presentation?.title"
+          :title="choice.presentation.title"
+        >
           {{ choice.presentation.title }}
         </small>
       </span>
@@ -171,6 +177,7 @@ function statusLabel(status: ProblemContext['status']): string {
 
 .problem-choice-content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 3px;
 }
@@ -195,7 +202,7 @@ function statusLabel(status: ProblemContext['status']): string {
   padding: 2px 4px;
   color: var(--text-muted);
   background: #eef1ef;
-  font-size: 8px;
+  font-size: 11px;
 }
 
 .status-available .problem-status,
@@ -209,7 +216,14 @@ function statusLabel(status: ProblemContext['status']): string {
   background: #fff0ce;
 }
 
-.problem-prompt,
+.problem-prompt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+}
+
 .problem-choice-content small {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -224,7 +238,7 @@ function statusLabel(status: ProblemContext['status']): string {
 
 .problem-choice-content small {
   color: var(--text-muted);
-  font-size: 8px;
+  font-size: 11px;
 }
 
 .problem-picker-empty {

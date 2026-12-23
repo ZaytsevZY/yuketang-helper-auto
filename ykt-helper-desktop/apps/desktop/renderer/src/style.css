@@ -438,6 +438,8 @@ svg {
 }
 .floating-workspace .floating-content .panel-message {
   flex: 0 0 auto;
+  max-height: min(25vh, 160px);
+  overflow-y: auto;
   overflow-wrap: anywhere;
 }
 .floating-workspace .floating-content .panel-scroll {
@@ -448,6 +450,7 @@ svg {
   overscroll-behavior: contain;
 }
 .floating-workspace .floating-content .panel-page {
+  overflow-wrap: anywhere;
   padding: 20px;
 }
 .floating-workspace
@@ -457,7 +460,16 @@ svg {
   font-size: 14px;
 }
 .floating-workspace :is(input, select, textarea) {
+  min-width: 0;
   max-width: 100%;
+}
+.floating-workspace .assistant-panel :is(button, textarea) {
+  overflow-wrap: anywhere;
+}
+.floating-workspace
+  .assistant-panel
+  :is(input[type='checkbox'], input[type='radio']) {
+  flex-shrink: 0;
 }
 .floating-workspace .floating-content .assistant-panel :is(h2, h3) {
   line-height: 1.4;
@@ -492,7 +504,7 @@ svg {
   min-width: 0;
 }
 .floating-workspace .floating-content .lab-body {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(100px, 1fr) minmax(100px, 1fr);
 }
 .floating-workspace .floating-content .entry-list {
@@ -664,7 +676,9 @@ svg {
 .panel-resize-handle:focus-visible {
   outline-offset: -4px;
 }
-.floating-workspace .floating-content .assistant-panel.background-owner.collapsed {
+.floating-workspace
+  .floating-content
+  .assistant-panel.background-owner.collapsed {
   display: contents;
 }
 .background-owner .panel-expand {
@@ -727,6 +741,21 @@ svg {
 }
 .floating-workspace .floating-content .assistant-panel .panel-header strong {
   display: none;
+}
+
+@media (max-height: 360px) {
+  .floating-workspace .floating-content .assistant-panel .panel-header {
+    min-height: 28px;
+    padding-block: 2px;
+  }
+  .floating-workspace .floating-content .panel-message {
+    max-height: 20vh;
+    padding-block: 4px;
+  }
+  .floating-workspace .assistant-panel .related-page-back {
+    min-height: 28px;
+    margin-block: 4px;
+  }
 }
 
 @media (max-height: 500px) {

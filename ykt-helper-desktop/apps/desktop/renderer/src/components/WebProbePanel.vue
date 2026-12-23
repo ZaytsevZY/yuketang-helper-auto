@@ -330,7 +330,8 @@ const evidence = computed(() => {
 <style scoped>
 .web-probe {
   display: grid;
-  grid-template-rows: 38px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow-y: auto;
   min-width: 0;
   min-height: 0;
   font-size: 13px;
@@ -345,7 +346,7 @@ nav,
 }
 .probe-toolbar {
   padding: 4px 10px;
-  overflow-x: auto;
+  flex-wrap: wrap;
   border-bottom: 1px solid var(--line);
 }
 button,
@@ -369,7 +370,7 @@ input {
   min-width: 0;
 }
 .probe-toolbar input {
-  min-width: 150px;
+  flex: 1 1 180px;
 }
 .count {
   margin-left: auto;
@@ -383,14 +384,14 @@ input {
 }
 .catalog {
   display: grid;
-  grid-template-rows: 32px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   min-height: 0;
   border-right: 1px solid var(--line);
   min-width: 0;
 }
 nav {
   padding: 3px 8px;
-  overflow-x: auto;
+  flex-wrap: wrap;
 }
 nav button {
   border: 0;
@@ -442,11 +443,14 @@ nav .active {
 .probe-detail {
   padding: 8px 10px;
 }
+.request-form {
+  flex-wrap: wrap;
+}
 .request-form input:first-child {
-  flex: 1;
+  flex: 1 1 170px;
 }
 .xtbz {
-  width: 48px;
+  width: 62px;
 }
 .fill {
   margin-top: 6px;
@@ -467,5 +471,16 @@ details {
 }
 .empty {
   padding: 8px;
+}
+@media (max-width: 680px) {
+  .probe-content {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(140px, 1fr) minmax(130px, 1fr);
+    min-height: 270px;
+  }
+  .catalog {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
 }
 </style>

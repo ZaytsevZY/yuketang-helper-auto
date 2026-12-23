@@ -474,6 +474,10 @@ function registerIpc(): void {
     return getRuntime().facade.submitAnswer(input);
   });
 
+  ipcMain.handle(IpcChannel.TakePanelNavigation, (event, id: number) => {
+    assertTrustedIpc(event.sender, event.senderFrame?.url ?? '');
+    return getBrowserController().takePanelNavigation(event.sender, id);
+  });
   ipcMain.handle(IpcChannel.ControlToolPanel, (event, action: unknown) => {
     assertTrustedIpc(event.sender, event.senderFrame?.url ?? '');
     if (!isToolPanelAction(action))
