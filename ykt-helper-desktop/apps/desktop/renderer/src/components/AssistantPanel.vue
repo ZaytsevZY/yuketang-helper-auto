@@ -1192,7 +1192,10 @@ async function translateOcrText(): Promise<void> {
   });
 }
 
-async function analyzeProblem(auto: boolean): Promise<void> {
+async function analyzeProblem(
+  auto: boolean,
+  source: 'automatic' | 'manual' = 'automatic',
+): Promise<void> {
   if (auto && assignmentAiContext.value) return;
   const problem = assignmentAiContext.value ? undefined : selectedProblem.value;
   const contextId =
@@ -1204,7 +1207,7 @@ async function analyzeProblem(auto: boolean): Promise<void> {
     return;
   }
   const prompt = customPrompt || '分析这道题并给出答案建议。';
-  await requestAiProposal(problem, contextId, prompt, auto, false);
+  await requestAiProposal(problem, contextId, prompt, auto, false, source === 'automatic');
 }
 
 async function analyzeLatestProblemOnOpen(): Promise<void> {
@@ -1261,6 +1264,7 @@ async function requestAiProposal(
   prompt: string,
   auto: boolean,
   retry: boolean,
+  automatic = auto,
 ): Promise<void> {
   const environment = props.environment;
   const managedSubmitAtStart = agentAutoSubmitEnabled.value;
@@ -1338,6 +1342,7 @@ async function requestAiProposal(
       customPrompt: prompt,
       sessionId: session.id,
       retry,
+      ...(automatic ? {automatic: true} : {}),
     });
   } catch (error) {
     if (session.requestVersion !== requestVersion) return;
@@ -2758,7 +2763,7 @@ function clamp(value: number, min: number, max: number): number {
                     : hasSlideQuestionContext &&
                       (!aiCustomPrompt.trim() || !selectedAiImages.length)
                 "
-                @click="analyzeProblem(false)"
+                @click="analyzeProblem(false, 'manual')"
               >
                 {{
                   assignmentAiContext

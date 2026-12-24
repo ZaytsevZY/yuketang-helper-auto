@@ -235,6 +235,7 @@ function registerIpc(): void {
         ...(input.sessionId === undefined
           ? {}
           : { sessionId: input.sessionId }),
+        ...(input.automatic ? { automatic: true } : {}),
         ...(input.retry === undefined ? {} : { retry: input.retry }),
       });
     },
@@ -871,6 +872,7 @@ function assertGenerateProposalInput(
     (value.customPrompt !== undefined &&
       typeof value.customPrompt !== 'string') ||
     (value.sessionId !== undefined && typeof value.sessionId !== 'string') ||
+    (value.automatic !== undefined && typeof value.automatic !== 'boolean') ||
     (value.retry !== undefined && typeof value.retry !== 'boolean') ||
     (value.imageUrls !== undefined &&
       (!Array.isArray(value.imageUrls) ||

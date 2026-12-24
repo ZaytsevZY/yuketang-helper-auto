@@ -27,7 +27,11 @@ import {
 } from '../llm/provider.js';
 import { LlmSessionManager, type LlmTurn } from '../llm/session-manager.js';
 import type { ProblemService } from './problem-service.js';
-import type { OcrRecipe, ProblemOcrService } from './problem-ocr-service.js';
+import {
+  usableOcr,
+  type OcrRecipe,
+  type ProblemOcrService,
+} from './problem-ocr-service.js';
 
 export class AiService {
   readonly #sessions = new LlmSessionManager();
@@ -214,6 +218,9 @@ export class AiService {
       });
       profile = await this.activeProfile();
       this.#sessions.assertCurrent(turn);
+      const allowOcr =
+        !input.automatic || (await this.storage.getSettings()).autoQuestionOcr;
+      this.#sessions.assertCurrent(turn);
       const recognized: string[] = [];
       const vision = supportsAutomaticImages(profile);
       const textWithOcr =
@@ -235,11 +242,15 @@ export class AiService {
 
       // The OCR service prepares the slide itself. Explicit images are handled
       // below and must never be attached to a text-only reasoning request.
-      if (textWithOcr && !images.length && !reuseTranscript) {
-        const text = await this.problemOcr?.text(problem, {
-          profileId: profile.id,
-          model: profile.ocrModel,
-        });
+      if (allowOcr && textWithOcr && !images.length && !reuseTranscript) {
+        const text = await this.problemOcr?.text(
+          problem,
+          {
+            profileId: profile.id,
+            model: profile.ocrModel,
+          },
+          !input.automatic,
+        );
         this.#sessions.assertCurrent(turn);
         if (text) {
           recognized.push(text);
@@ -261,7 +272,7 @@ export class AiService {
             ...[...new Set([image, ...images])].slice(0, 6),
           );
           contextSources.push('problem-slide:' + problem.slideId);
-          const cached = await this.problemOcr?.text(problem);
+          const cached = allowOcr ? await this.problemOcr?.text(problem) : null;
           if (cached) {
             recognized.push(cached);
             contextSources.push('problem-ocr:' + problem.id);
@@ -269,7 +280,7 @@ export class AiService {
           this.#sessions.assertCurrent(turn);
         }
       }
-      if (!customQuestion && refreshContext && !recognized.length) {
+      if (allowOcr && !customQuestion && refreshContext && !recognized.length) {
         for (const [index, imageUrl] of images.entries()) {
           try {
             const result = await this.recognizeSlideWithProfile(
@@ -278,7 +289,7 @@ export class AiService {
               turn.signal,
             );
             this.#sessions.assertCurrent(turn);
-            if (!result.text)
+            if (!usableOcr(result.text))
               throw new Error('未识别到文字，请检查图片是否包含题目。');
             recognized.push(`图片 ${index + 1} OCR：\n${result.text}`);
             contextSources.push(`ocr:${index + 1}`);
@@ -298,7 +309,7 @@ export class AiService {
       if (
         !customQuestion &&
         !vision &&
-        !images.length &&
+        (!images.length || textWithOcr) &&
         !recognized.length &&
         !reuseTranscript &&
         !hasImageMessages(turn.messages)
@@ -312,7 +323,11 @@ export class AiService {
             '未取得 OCR 题面，已使用课堂接口提供的文字，请核对选项。',
           );
       }
-      if ((images.length > 0 && refreshContext) || recognized.length > 0) {
+      // Retry must replace an old transcription even when fresh OCR failed.
+      if (
+        (refreshContext && (images.length > 0 || textWithOcr)) ||
+        recognized.length > 0
+      ) {
         turn = this.#sessions.replaceInitialMessages(
           turn,
           customQuestion
