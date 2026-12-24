@@ -189,6 +189,12 @@ export class AiService {
           input.contextId?.trim() || `question:${sessionId}`,
           input.customPrompt ?? '',
         );
+    if (
+      input.problemId &&
+      input.lessonId !== undefined &&
+      input.lessonId !== problem.lessonId
+    )
+      throw new Error('题目所属课堂不一致，请刷新课堂后重试。');
     const customQuestion = !input.problemId;
     const images = (input.imageUrls ?? []).filter(Boolean).slice(0, 6);
     const imageSource =

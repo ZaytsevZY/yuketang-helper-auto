@@ -65,6 +65,7 @@ export interface UpdateAiProfileSelectionInput {
 }
 
 export interface GenerateAnswerProposalInput {
+  readonly lessonId?: string;
   readonly problemId?: string;
   readonly contextId?: string;
   readonly imageUrls?: readonly string[];

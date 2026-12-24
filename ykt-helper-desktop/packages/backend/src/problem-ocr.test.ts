@@ -126,6 +126,21 @@ async function setup(
   return { runtime, calls, prepareOcrImage };
 }
 
+it('rejects a problem resolved from the wrong classroom before generation', async () => {
+  const { runtime, calls } = await setup(false, undefined, false);
+  try {
+    await expect(
+      runtime.facade.generateAnswerProposal({
+        lessonId: 'another',
+        problemId: 'problem',
+      }),
+    ).rejects.toThrow('课堂');
+    expect(calls).toHaveLength(0);
+  } finally {
+    await runtime.stop();
+  }
+});
+
 describe('OCR classroom to AI prompt workflow', () => {
   it('does not start background recognition without opt-in', async () => {
     const { runtime, calls, prepareOcrImage } = await setup(

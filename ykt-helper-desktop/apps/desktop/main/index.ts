@@ -215,6 +215,7 @@ function registerIpc(): void {
           ? [await getBrowserController().captureCurrentPage()]
           : [];
       return getRuntime().facade.generateAnswerProposal({
+        ...(input.lessonId ? { lessonId: input.lessonId } : {}),
         ...(input.problemId === undefined
           ? {}
           : { problemId: input.problemId }),
@@ -868,6 +869,8 @@ function assertGenerateProposalInput(
 ): asserts value is GenerateAnswerProposalInput {
   if (
     !isRecord(value) ||
+    (value.lessonId !== undefined &&
+      (typeof value.lessonId !== 'string' || !value.lessonId.trim())) ||
     (value.problemId !== undefined && typeof value.problemId !== 'string') ||
     (value.contextId !== undefined && typeof value.contextId !== 'string') ||
     (typeof value.problemId !== 'string' &&

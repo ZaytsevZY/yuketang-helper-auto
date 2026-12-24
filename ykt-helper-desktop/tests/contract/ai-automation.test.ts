@@ -811,3 +811,58 @@ it('does not run background automation in additional feature panels', async () =
   expect(api.submitAnswer).not.toHaveBeenCalled();
   expect(api.listProblems).not.toHaveBeenCalled();
 });
+
+it('refreshes a cached AI panel before analysis and skips failed refreshes', async () => {
+  const { panel, props, problem, api } = setupPanel(
+    { aiAnalyzeLatestOnOpen: true },
+    false,
+  );
+  Object.assign(props, { active: true, page: 'ai' });
+  api.listProblems.mockRejectedValueOnce(new Error('offline'));
+  await panel.refreshAndAnalyzeLatest();
+  expect(api.generateAnswerProposal).not.toHaveBeenCalled();
+  api.listProblems.mockResolvedValueOnce([{ ...problem, id: 'fresh' }]);
+  await panel.refreshAndAnalyzeLatest();
+  expect(api.generateAnswerProposal).toHaveBeenCalledWith(
+    expect.objectContaining({ lessonId: problem.lessonId, problemId: 'fresh' }),
+  );
+});
+it('uses the displayed classroom proposal after leaving assignment mode', async () => {
+  const { panel, problem, emit } = setupPanel({});
+  panel.selectedProblemId.value = problem.id;
+  await nextTick();
+  await panel.analyzeProblem(false);
+  panel.receiveAssignment({
+    title: 'assignment',
+    text: 'help',
+    hasEncryptedText: false,
+  });
+  panel.assignmentAiContext.value = null;
+  panel.useProposal();
+  expect(emit).toHaveBeenCalledWith(
+    'selectPage',
+    'problems',
+    expect.objectContaining({
+      kind: 'answer',
+      proposalId: 'proposal-1',
+      draft: 'A',
+    }),
+  );
+});
+it('asks about the current page after stepping back from a single selection', async () => {
+  const { panel, emit } = setupPanel({});
+  panel.presentations.value = [
+    { id: 'deck', slides: [{ id: 'one' }, { id: 'two' }] },
+  ];
+  panel.selectedPresentationId.value = 'deck';
+  await nextTick();
+  panel.selectedSlideId.value = 'two';
+  panel.aiSlideSelection.value = ['two'];
+  panel.stepSlide(-1);
+  panel.openAiForSelectedSlides();
+  expect(emit).toHaveBeenCalledWith(
+    'selectPage',
+    'ai',
+    expect.objectContaining({ slideIds: ['one'] }),
+  );
+});

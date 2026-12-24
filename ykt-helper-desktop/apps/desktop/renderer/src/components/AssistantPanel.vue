@@ -207,7 +207,6 @@ const aiConnectionDraft = ref<AiConnectionDraft>({
   apiKey: '',
 });
 const aiProfileSelections = ref<Record<string, AiProfileSelectionDraft>>({});
-const aiProposal = ref<AnswerProposal>();
 const appliedProposalId = ref('');
 const aiCustomPrompt = ref('');
 const aiChatDraft = ref('');
@@ -228,7 +227,6 @@ function receiveAssignment(draft: AssignmentAiDraft): void {
   };
   aiCustomPrompt.value = draft.text;
   aiChatDraft.value = '';
-  aiProposal.value = undefined;
 }
 const aiChatSessions = reactive(new Map<string, AiChatSession>());
 const aiSlideSelection = ref<string[]>([]);
@@ -711,7 +709,6 @@ watch([workspaceReady, () => props.navigationId], async ([ready, id]) => {
     ) {
       aiCustomPrompt.value = '';
       aiChatDraft.value = '';
-      aiProposal.value = latestSessionProposal(currentAiSession.value);
     }
   } catch {
     if (current())
@@ -798,7 +795,7 @@ watch(
       !aiChatDraft.value.trim() &&
       settings.value?.aiAnalyzeLatestOnOpen
     ) {
-      void analyzeLatestProblemOnOpen();
+      void refreshAndAnalyzeLatest();
     }
   },
 );
@@ -972,7 +969,7 @@ async function connectLesson(): Promise<void> {
   }
 }
 
-async function loadLessonData(): Promise<void> {
+async function loadLessonData() {
   const lessonId = selectedLessonId.value;
   const environment = props.environment;
   if (!lessonId) return;
@@ -1044,6 +1041,7 @@ async function loadLessonData(): Promise<void> {
     infoMessage.value = `已同步 ${nextPresentations.length} 份课件、${nextProblems.length} 道题目`;
     collectingLessonId.value = '';
   }
+  return problemResult.status === 'fulfilled';
 }
 
 function markSubmittedProblem(
@@ -1069,7 +1067,9 @@ function setLesson(id: string): void {
   aiSlideSelection.value = [];
   aiSlideContextId.value = '';
   slidePickerOpen.value = false;
-  void run('lesson-data', loadLessonData);
+  void run('lesson-data', async () => {
+    await loadLessonData();
+  });
 }
 
 function chooseOption(index: number): void {
@@ -1210,7 +1210,6 @@ function resetAnswer(): void {
       : Array.isArray(result)
         ? result.join('')
         : (result as { content: string }).content;
-  aiProposal.value = latestSessionProposal(currentAiSession.value);
   aiChatDraft.value = '';
   appliedProposalId.value = saved?.proposalId ?? '';
   confirmed.value = false;
@@ -1222,7 +1221,11 @@ function stepSlide(direction: -1 | 1): void {
   const index = activeSlideIndex.value;
   if (!presentation || index === undefined || index < 0) return;
   const slide = presentation.slides[index + direction];
-  if (slide) selectedSlideId.value = slide.id;
+  if (!slide) return;
+  for (const timer of slideSelectionTimers.values()) clearTimeout(timer);
+  slideSelectionTimers.clear();
+  if (aiSlideSelection.value.length === 1) aiSlideSelection.value = [];
+  selectedSlideId.value = slide.id;
 }
 
 async function exportPdf(): Promise<void> {
@@ -1294,10 +1297,14 @@ function clearAiSlideSelection(): void {
 
 function openAiForSelectedSlides(): void {
   assignmentAiContext.value = null;
-  if (!aiSlideSelection.value.length && selectedSlideId.value) {
-    aiSlideSelection.value = [selectedSlideId.value];
-  }
-  const slideIds = [...aiSlideSelection.value];
+  const slideIds =
+    selectedPresentationSlideCount.value > 1
+      ? selectedPresentation
+          .value!.slides.filter((s) => aiSlideSelection.value.includes(s.id))
+          .map((s) => s.id)
+      : selectedSlideId.value
+        ? [selectedSlideId.value]
+        : [];
   if (slideIds.length)
     emit('selectPage', 'ai', {
       kind: 'slides',
@@ -1361,10 +1368,32 @@ async function analyzeProblem(auto: boolean): Promise<void> {
   await requestAiProposal(problem, contextId, prompt, auto, false);
 }
 
+async function refreshAndAnalyzeLatest() {
+  const previous = selectedProblemId.value;
+  const loaded = await loadLessonData();
+  if (
+    !loaded ||
+    panelDisposed ||
+    !props.active ||
+    props.page !== 'ai' ||
+    props.navigationId ||
+    (selectedProblemId.value !== previous &&
+      problems.value.some((p) => p.id === previous)) ||
+    assignmentAiContext.value ||
+    aiSlideSelection.value.length ||
+    aiChatDraft.value.trim() ||
+    aiCustomPrompt.value.trim() ||
+    !settings.value?.aiAnalyzeLatestOnOpen
+  )
+    return;
+  await analyzeLatestProblemOnOpen();
+}
+
 async function analyzeLatestProblemOnOpen(): Promise<void> {
   const latest = problems.value
     .filter(
       (problem) =>
+        problem.lessonId === selectedLessonId.value &&
         problem.status === 'available' &&
         (!problem.deadlineAt || problem.deadlineAt > Date.now()),
     )
@@ -1411,7 +1440,6 @@ function startNewAiChat(): void {
   const contextId = currentAiContextId.value;
   if (!contextId || aiRequestPending.value) return;
   aiChatSessions.delete(contextId);
-  aiProposal.value = undefined;
   appliedProposalId.value = '';
   aiCustomPrompt.value = assignmentAiContext.value?.text ?? '';
   aiChatDraft.value = '';
@@ -1470,7 +1498,6 @@ async function requestAiProposal(
     status: 'pending',
   });
   const pendingMessage = session.messages[session.messages.length - 1]!;
-  aiProposal.value = undefined;
 
   if (auto && problem) {
     void emitLocalNotice(
@@ -1490,8 +1517,8 @@ async function requestAiProposal(
         ? [...session.imageUrls]
         : [];
     proposal = await window.yuketang.generateAnswerProposal({
-      ...(session.problemId
-        ? { problemId: session.problemId }
+      ...(problem
+        ? { problemId: problem.id, lessonId: problem.lessonId }
         : { contextId: session.contextId }),
       imageUrls,
       ...(imageUrls.length ? { imageSource: 'slide' as const } : {}),
@@ -1529,7 +1556,6 @@ async function requestAiProposal(
   pendingMessage.proposal = proposal;
   pendingMessage.status = proposal.status;
   pendingMessage.content = proposalResponseText(proposal);
-  if (currentAiContextId.value === contextId) aiProposal.value = proposal;
 
   if (!auto) {
     if (currentAiContextId.value !== contextId) return;
@@ -1708,15 +1734,22 @@ function lastAssistantIndex(messages: readonly AiChatMessage[]): number {
 
 function useProposal(): void {
   const problem = selectedProblem.value;
-  const answer = aiProposal.value?.answer;
-  if (!problem || !answer || aiProposal.value?.problemId !== problem.id) return;
+  const proposal = latestSessionProposal(currentAiSession.value);
+  const answer = proposal?.answer;
+  if (
+    !problem ||
+    !answer ||
+    proposal.problemId !== problem.id ||
+    problem.lessonId !== selectedLessonId.value
+  )
+    return;
   emit('selectPage', 'problems', {
     kind: 'answer',
     environment: props.environment,
     lessonId: problem.lessonId,
     problemId: problem.id,
     draft: answerValueToDraft(answer, problem.type),
-    proposalId: aiProposal.value?.id ?? '',
+    proposalId: proposal.id,
   });
 }
 
