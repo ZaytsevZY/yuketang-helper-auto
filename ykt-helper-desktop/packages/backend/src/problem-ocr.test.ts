@@ -12,6 +12,7 @@ async function setup(
   ocrText = '图中题目：哪个选项正确？\nA. 原图第一项\nB. 原图第二项',
   autoQuestionOcr = true,
   textOnlyProfile = false,
+  split?: { prompt: string },
 ) {
   const calls: AiProviderCompletionRequest[] = [];
   const provider: AiProviderPlugin = {
@@ -35,6 +36,7 @@ async function setup(
       calls.push(request);
       if (
         textOnlyProfile &&
+        request.model === 'text-model' &&
         JSON.stringify(request.messages).includes('image_url')
       ) {
         throw new Error('Model only accepts text');
@@ -92,7 +94,7 @@ async function setup(
     id: profiles[0]!.id,
     model: 'text-model',
     visionModel: textOnlyProfile ? '' : 'vision-model',
-    ocrModel: textOnlyProfile ? '' : 'ocr-model',
+    ocrModel: textOnlyProfile && !split ? '' : 'ocr-model',
     translationModel: 'text-model',
     temperature: null,
   });
@@ -111,7 +113,7 @@ async function setup(
             problem: {
               problemId: 'problem',
               problemType: 1,
-              content: '旧接口题干',
+              content: split?.prompt ?? '旧接口题干',
               options: [
                 { key: 'B', value: '旧接口B' },
                 { key: 'A', value: '旧接口A' },
@@ -306,6 +308,118 @@ describe('OCR classroom to AI prompt workflow', () => {
     expect(await runtime.facade.listPresentations('lesson')).toHaveLength(1);
     await runtime.stop();
   });
+  it('uses the independent OCR model only on demand and keeps reasoning, follow-up and retry text-only', async () => {
+    const { runtime, calls, prepareOcrImage } = await setup(
+      false,
+      undefined,
+      false,
+      true,
+      { prompt: '题目内容' },
+    );
+    try {
+      expect(prepareOcrImage).not.toHaveBeenCalled();
+      const input = { problemId: 'problem', sessionId: 'split' };
+      for (const extra of [
+        {},
+        { customPrompt: '再核对一遍' },
+        { retry: true },
+      ]) {
+        const result = await runtime.facade.generateAnswerProposal({
+          ...input,
+          ...extra,
+        });
+        expect(result.status).toBe('ready');
+        const messages = JSON.stringify(calls.at(-1)?.messages);
+        expect(messages).toContain('图中题目');
+        expect(messages).toContain('A. 原图第一项');
+        expect(messages).toContain('B. 原图第二项');
+        expect(messages).not.toContain('image_url');
+      }
+      expect(calls.map((c) => c.model)).toEqual([
+        'ocr-model',
+        'text-model',
+        'text-model',
+        'text-model',
+      ]);
+      expect(prepareOcrImage).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(calls[0]?.messages)).toContain('image_url');
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it.each(['题目内容', '有效题干'])(
+    'handles independent OCR failure with %s',
+    async (prompt) => {
+      const { runtime, calls } = await setup(true, undefined, false, true, {
+        prompt,
+      });
+      try {
+        const result = await runtime.facade.generateAnswerProposal({
+          problemId: 'problem',
+        });
+        if (prompt === '题目内容') {
+          expect(result).toMatchObject({
+            status: 'failed',
+            failureReason: expect.stringContaining('OCR'),
+          });
+          expect(calls.map((c) => c.model)).toEqual(['ocr-model']);
+        } else {
+          expect(result).toMatchObject({
+            status: 'ready',
+            warnings: [expect.stringContaining('OCR')],
+          });
+          expect(JSON.stringify(calls.at(-1)?.messages)).toContain(prompt);
+        }
+      } finally {
+        await runtime.stop();
+      }
+    },
+  );
+
+  it('does not pass explicitly supplied images to the independent text model', async () => {
+    const { runtime, calls } = await setup(false, undefined, false, true, {
+      prompt: '题目内容',
+    });
+    try {
+      const result = await runtime.facade.generateAnswerProposal({
+        problemId: 'problem',
+        imageUrls: ['data:image/png;base64,aW1hZ2U='],
+      });
+      expect(result.status).toBe('ready');
+      const followUp = await runtime.facade.generateAnswerProposal({
+        problemId: 'problem',
+        sessionId: result.sessionId,
+        customPrompt: '继续说明',
+      });
+      expect(followUp.status).toBe('ready');
+      expect(calls.map((c) => c.model)).toEqual([
+        'ocr-model',
+        'text-model',
+        'text-model',
+      ]);
+      expect(JSON.stringify(calls.at(-1)?.messages)).toContain('原图第一项');
+      expect(JSON.stringify(calls.at(-1)?.messages)).not.toContain('image_url');
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it('distinguishes a model without image support from missing credentials', async () => {
+    const { runtime, calls } = await setup(false, undefined, true, true);
+    try {
+      await vi.waitFor(async () =>
+        expect((await runtime.facade.getProblem('problem')).ocr).toMatchObject({
+          status: 'unavailable',
+          message: expect.stringContaining('支持图片'),
+        }),
+      );
+      expect(calls).toHaveLength(0);
+    } finally {
+      await runtime.stop();
+    }
+  });
+
   it('answers complete text without downloading or sending images for a text-only profile', async () => {
     const { runtime, calls, prepareOcrImage } = await setup(
       false,
@@ -355,4 +469,113 @@ describe('OCR classroom to AI prompt workflow', () => {
       await runtime.stop();
     }
   });
+});
+
+it.each(['题目内容', '有效题干'])(
+  'automatic generation respects disabled OCR with %s',
+  async (prompt) => {
+    const { runtime, calls, prepareOcrImage } = await setup(
+      false,
+      undefined,
+      false,
+      true,
+      { prompt },
+    );
+    try {
+      const result = await runtime.facade.generateAnswerProposal({
+        problemId: 'problem',
+        automatic: true,
+      });
+      expect(prepareOcrImage).not.toHaveBeenCalled();
+      expect(calls.map((c) => c.model)).toEqual(
+        prompt === '题目内容' ? [] : ['text-model'],
+      );
+      expect(result.status).toBe(prompt === '题目内容' ? 'failed' : 'ready');
+    } finally {
+      await runtime.stop();
+    }
+  },
+);
+it.each(['题目内容', '有效题干'])(
+  'rejects a placeholder-only OCR result with %s',
+  async (prompt) => {
+    const { runtime, calls } = await setup(
+      false,
+      '**[无法辨认]**',
+      false,
+      true,
+      { prompt },
+    );
+    try {
+      const result = await runtime.facade.generateAnswerProposal({
+        problemId: 'problem',
+      });
+      expect(result.status).toBe(prompt === '题目内容' ? 'failed' : 'ready');
+      if (prompt === '题目内容') expect(calls).toHaveLength(1);
+      else {
+        const sent = JSON.stringify(calls.at(-1)?.messages);
+        expect(sent).toContain(prompt);
+        expect(sent).toContain('旧接口A');
+        expect(sent).not.toContain('[无法辨认]');
+      }
+    } finally {
+      await runtime.stop();
+    }
+  },
+);
+it.each([true, false])(
+  'retries failed image preparation on a manual request (retry=%s)',
+  async (retry) => {
+    const { runtime, calls, prepareOcrImage } = await setup(
+      false,
+      undefined,
+      false,
+      true,
+      { prompt: '题目内容' },
+    );
+    try {
+      prepareOcrImage.mockRejectedValueOnce(new Error('timeout'));
+      const first = await runtime.facade.generateAnswerProposal({
+        problemId: 'problem',
+      });
+      expect(first.status).toBe('failed');
+      const second = await runtime.facade.generateAnswerProposal({
+        problemId: 'problem',
+        ...(retry ? { sessionId: first.sessionId, retry } : {}),
+      });
+      expect(second.status).toBe('ready');
+      expect(calls.map((c) => c.model)).toEqual(['ocr-model', 'text-model']);
+    } finally {
+      await runtime.stop();
+    }
+  },
+);
+it('drops the previous transcript on retry if the seven-day cache expired and download failed', async () => {
+  const { runtime, calls, prepareOcrImage } = await setup(
+    false,
+    '过期文字',
+    false,
+    true,
+    { prompt: '有效题干' },
+  );
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+  try {
+    const first = await runtime.facade.generateAnswerProposal({
+      problemId: 'problem',
+    });
+    expect(JSON.stringify(calls.at(-1)?.messages)).toContain('过期文字');
+    now.mockReturnValue(Date.now() + 7 * 86400000);
+    prepareOcrImage.mockRejectedValueOnce(new Error('timeout'));
+    const second = await runtime.facade.generateAnswerProposal({
+      problemId: 'problem',
+      sessionId: first.sessionId,
+      retry: true,
+    });
+    expect(second.status).toBe('ready');
+    expect(JSON.stringify(calls.at(-1)?.messages)).toContain('有效题干');
+    expect(JSON.stringify(calls.at(-1)?.messages)).not.toContain('过期文字');
+  } finally {
+    now.mockRestore();
+    await runtime.stop();
+  }
 });

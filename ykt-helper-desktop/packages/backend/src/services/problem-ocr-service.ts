@@ -32,7 +32,7 @@ interface Binding {
 interface Dependencies {
   storage: AppDataStore;
   autoEnabled?(): Promise<boolean>;
-  recipe(): Promise<OcrRecipe | null>;
+  recipe(): Promise<OcrRecipe | 'unsupported' | null>;
   image(problem: ProblemContext): string | null;
   recognize(
     image: string,
@@ -40,6 +40,12 @@ interface Dependencies {
     recipe: OcrRecipe,
   ): Promise<GeneratedTextResult>;
   prepareImage?(url: string, signal: AbortSignal): Promise<string>;
+}
+
+export function usableOcr(text: string) {
+  return /[\p{L}\p{N}]/u.test(
+    text.replace(/无法辨认|无法识别|未识别到文字/gu, ''),
+  );
 }
 
 export class ProblemOcrService {
@@ -105,8 +111,14 @@ export class ProblemOcrService {
     return { ...view, ...parsed };
   }
 
-  async text(problem: ProblemContext): Promise<string | null> {
-    const task = await this.ensure(problem, true).catch(() => null);
+  async text(
+    problem: ProblemContext,
+    expected?: Pick<OcrRecipe, 'profileId' | 'model'>,
+    retryFailed = false,
+  ): Promise<string | null> {
+    const task = await this.ensure(problem, true, expected, retryFailed).catch(
+      () => null,
+    );
     if (!task) return null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const result = await Promise.race([
@@ -119,6 +131,8 @@ export class ProblemOcrService {
       if (timer) clearTimeout(timer);
     });
     return this.#running &&
+      !this.evictIfExpired(task) &&
+      this.#bindings.get(problem.id)?.task === task &&
       this.fingerprint(problem) === this.#bindings.get(problem.id)?.fingerprint
       ? result
       : null;
@@ -157,6 +171,8 @@ export class ProblemOcrService {
   private async ensure(
     problem: ProblemContext,
     priority: boolean,
+    expected?: Pick<OcrRecipe, 'profileId' | 'model'>,
+    retryFailed = false,
   ): Promise<Task | null> {
     if (!this.#running) return null;
     const imageUrl = this.deps.image(problem);
@@ -164,11 +180,14 @@ export class ProblemOcrService {
     const recipe = await this.deps.recipe();
     if (!this.#running) return null;
     const fingerprint = this.fingerprint(problem);
-    if (!recipe) {
+    if (!recipe || recipe === 'unsupported') {
       const view: ProblemOcr = {
         status: 'unavailable',
         text: '',
-        message: '未配置可用的 OCR 模型或凭据，AI 分析暂用原始题目。',
+        message:
+          recipe === 'unsupported'
+            ? '无法确认当前 OCR 模型支持图片，请选择支持图片输入的 OCR 模型，或在课件页手动识别文字。'
+            : '未找到 AI 配置或 API 密钥，请在 AI 设置中检查当前配置。',
       };
       const task: Task = {
         requested: priority,
@@ -182,9 +201,19 @@ export class ProblemOcrService {
       this.#bindings.set(problem.id, { key: '', fingerprint, task });
       return null;
     }
+    if (
+      expected &&
+      (recipe.profileId !== expected.profileId ||
+        recipe.model !== expected.model)
+    )
+      return null;
     const key = `problem-ocr:v1:${digest(JSON.stringify([stableImage(imageUrl), recipe.identity]))}`;
     let task = this.#tasks.get(key);
-    if (!task || this.evictIfExpired(task)) {
+    if (
+      !task ||
+      this.evictIfExpired(task) ||
+      (retryFailed && task.view.status === 'failed')
+    ) {
       let resolve!: (value: string | null) => void;
       const promise = new Promise<string | null>((done) => {
         resolve = done;
@@ -244,8 +273,16 @@ export class ProblemOcrService {
       let text = '';
       let expiresAt = cached?.expiresAt ? Date.parse(cached.expiresAt) : 0;
       if (cached && expiresAt > Date.now()) {
-        const value = cached.value as { text?: unknown };
-        if (typeof value?.text === 'string') text = value.text.trim();
+        const value = cached.value as Partial<
+          Pick<OcrRecipe, 'model' | 'profileId'>
+        > & { text?: unknown };
+        if (
+          value?.model === task.recipe.model &&
+          value.profileId === task.recipe.profileId &&
+          typeof value.text === 'string' &&
+          usableOcr(value.text)
+        )
+          text = value.text.trim();
       }
       if (!text) {
         const image = this.deps.prepareImage
@@ -274,7 +311,7 @@ export class ProblemOcrService {
         )
           throw new Error('OCR 模型已变化，请重新进入课堂识别。');
         text = result.text.trim().slice(0, 32_000);
-        if (!text) throw new Error('OCR 没有识别到文字。');
+        if (!usableOcr(text)) throw new Error('OCR 没有识别到文字。');
         if (!this.#running || signal.aborted) throw new Error('OCR 已停止。');
         expiresAt = Date.now() + 7 * 86400_000;
         await this.deps.storage.putDocument({

@@ -1192,7 +1192,10 @@ async function translateOcrText(): Promise<void> {
   });
 }
 
-async function analyzeProblem(auto: boolean): Promise<void> {
+async function analyzeProblem(
+  auto: boolean,
+  source: 'automatic' | 'manual' = 'automatic',
+): Promise<void> {
   if (auto && assignmentAiContext.value) return;
   const problem = assignmentAiContext.value ? undefined : selectedProblem.value;
   const contextId =
@@ -1204,7 +1207,7 @@ async function analyzeProblem(auto: boolean): Promise<void> {
     return;
   }
   const prompt = customPrompt || '分析这道题并给出答案建议。';
-  await requestAiProposal(problem, contextId, prompt, auto, false);
+  await requestAiProposal(problem, contextId, prompt, auto, false, source === 'automatic');
 }
 
 async function analyzeLatestProblemOnOpen(): Promise<void> {
@@ -1261,6 +1264,7 @@ async function requestAiProposal(
   prompt: string,
   auto: boolean,
   retry: boolean,
+  automatic = auto,
 ): Promise<void> {
   const environment = props.environment;
   const managedSubmitAtStart = agentAutoSubmitEnabled.value;
@@ -1338,6 +1342,7 @@ async function requestAiProposal(
       customPrompt: prompt,
       sessionId: session.id,
       retry,
+      ...(automatic ? {automatic: true} : {}),
     });
   } catch (error) {
     if (session.requestVersion !== requestVersion) return;
@@ -2662,7 +2667,7 @@ function clamp(value: number, min: number, max: number): number {
             <div class="problem-context compact-context">
               <p v-if="assignmentAiContext">{{ assignmentAiContext.title }}</p>
               <p v-else-if="selectedProblem">
-                {{ selectedProblem.prompt || '题干主要位于课件图片中。' }}
+                {{ displayedQuestion.prompt || '题干主要位于课件图片中。' }}
               </p>
               <p v-else>课件图片问答</p>
               <small>
@@ -2677,7 +2682,10 @@ function clamp(value: number, min: number, max: number): number {
                     ? `${selectedAiImages.length} 张课件图${hasSlideQuestionContext ? ' · 使用 VLM' : ''}`
                     : captureCurrentBrowserPage
                       ? '当前网页截图'
-                      : '纯文本'
+                      : !assignmentAiContext &&
+                          selectedProblem?.ocr?.status === 'ready'
+                        ? 'OCR 题面 · 纯文本推理'
+                        : '纯文本'
                 }}
               </small>
             </div>
@@ -2755,7 +2763,7 @@ function clamp(value: number, min: number, max: number): number {
                     : hasSlideQuestionContext &&
                       (!aiCustomPrompt.trim() || !selectedAiImages.length)
                 "
-                @click="analyzeProblem(false)"
+                @click="analyzeProblem(false, 'manual')"
               >
                 {{
                   assignmentAiContext
@@ -3342,7 +3350,10 @@ function clamp(value: number, min: number, max: number): number {
                   <label class="capability-row">
                     <span>
                       <strong>VLM</strong>
-                      <small>含图片的题目分析</small>
+                      <small
+                        >含图片的题目分析。仅用 OCR 文字推理时，选择与 LLM
+                        相同的纯文本模型。</small
+                      >
                     </span>
                     <select
                       v-model="aiProfileSelections[profile.id]!.visionModel"

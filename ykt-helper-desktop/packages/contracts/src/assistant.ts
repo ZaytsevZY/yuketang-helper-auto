@@ -73,6 +73,7 @@ export interface GenerateAnswerProposalInput {
   readonly customPrompt?: string;
   readonly sessionId?: string;
   readonly retry?: boolean;
+  readonly automatic?: boolean;
 }
 
 export interface AnswerProposal {
