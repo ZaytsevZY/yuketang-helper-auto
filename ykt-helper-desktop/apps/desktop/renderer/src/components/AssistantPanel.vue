@@ -24,6 +24,7 @@ import {
   type LessonCollectionStatus,
   type NetworkEntry,
   type NoticeDeliveryReport,
+  type PanelNavigation,
   type Presentation,
   type ProblemContext,
   type RuntimeStatus,
@@ -151,11 +152,12 @@ const props = defineProps<{
   collapsed: boolean;
   automationOwner?: boolean;
   active?: boolean;
+  navigationId?: number;
 }>();
 
 const emit = defineEmits<{
   toggle: [];
-  selectPage: [page: WorkspacePage];
+  selectPage: [page: WorkspacePage, navigation?: PanelNavigation];
   profileAvailability: [available: boolean];
   revealNotice: [];
 }>();
@@ -205,7 +207,6 @@ const aiConnectionDraft = ref<AiConnectionDraft>({
   apiKey: '',
 });
 const aiProfileSelections = ref<Record<string, AiProfileSelectionDraft>>({});
-const aiProposal = ref<AnswerProposal>();
 const appliedProposalId = ref('');
 const aiCustomPrompt = ref('');
 const aiChatDraft = ref('');
@@ -213,14 +214,19 @@ const assignmentAiContext = ref<(AssignmentAiDraft & { id: string }) | null>(
   null,
 );
 function explainAssignment(draft: AssignmentAiDraft): void {
+  emit('selectPage', 'ai', {
+    kind: 'assignment',
+    environment: props.environment,
+    ...draft,
+  });
+}
+function receiveAssignment(draft: AssignmentAiDraft): void {
   assignmentAiContext.value = {
     ...draft,
     id: `assignment:${crypto.randomUUID()}`,
   };
   aiCustomPrompt.value = draft.text;
   aiChatDraft.value = '';
-  aiProposal.value = undefined;
-  emit('selectPage', 'ai');
 }
 const aiChatSessions = reactive(new Map<string, AiChatSession>());
 const aiSlideSelection = ref<string[]>([]);
@@ -406,8 +412,7 @@ const selectedAiImages = computed(() => {
   const problem = selectedProblem.value;
   if (problem) return problemImageUrls(problem);
   const chosen = new Set(aiSlideSelection.value);
-  const selected = presentations.value
-    .flatMap((presentation) => presentation.slides)
+  const selected = (selectedPresentation.value?.slides ?? [])
     .filter((slide) => chosen.has(slide.id) && slide.imageUrl)
     .map((slide) => slide.imageUrl!);
   if (selected.length || (settings.value?.aiCaptureCurrentPage ?? true)) {
@@ -428,8 +433,9 @@ const selectedAiImageSlides = computed(() => {
 const currentAiContextId = computed(
   () =>
     assignmentAiContext.value?.id ||
-    selectedProblemId.value ||
-    aiSlideContextId.value,
+    (selectedProblem.value
+      ? problemDraftKey(selectedProblem.value)
+      : aiSlideContextId.value),
 );
 
 const currentAiSession = computed(() =>
@@ -605,6 +611,113 @@ if (configurationChannel) configurationChannel.onmessage = (event) => {
   }).catch(() => {});
 };
 
+const workspaceReady = ref(false);
+const navigating = ref(false);
+// A new native view may finish loading after the source has already opened it.
+watch([workspaceReady, () => props.navigationId], async ([ready, id]) => {
+  if (!ready || !id) {
+    navigating.value = false;
+    return;
+  }
+  const environment = props.environment;
+  const current = () =>
+    !panelDisposed &&
+    props.navigationId === id &&
+    props.environment === environment;
+  navigating.value = true;
+  try {
+    const route = await window.yuketang.takePanelNavigation(id);
+    if (!route || !current()) return;
+    if (route.environment !== props.environment) throw new Error();
+    clearMessages();
+    if (route.kind === 'assignment') {
+      receiveAssignment(route);
+      return;
+    }
+    const previous = currentAiContextId.value;
+    if (selectedLessonId.value !== route.lessonId) {
+      selectedLessonId.value = route.lessonId;
+      problems.value = [];
+      presentations.value = [];
+      selectedProblemId.value = '';
+      selectedPresentationId.value = '';
+    }
+    await loadLessonData();
+    await nextTick();
+    if (
+      !current() ||
+      route.environment !== props.environment ||
+      selectedLessonId.value !== route.lessonId
+    )
+      return;
+    if (route.kind === 'problem' || route.kind === 'answer') {
+      const problem = problems.value.find(
+        (p) => p.id === route.problemId && p.lessonId === route.lessonId,
+      );
+      if (!problem) throw new Error();
+      assignmentAiContext.value = null;
+      aiSlideSelection.value = [];
+      aiSlideContextId.value = '';
+      selectedProblemId.value = problem.id;
+      await nextTick();
+      if (
+        !current() ||
+        selectedProblem.value?.id !== problem.id ||
+        selectedLessonId.value !== route.lessonId
+      )
+        return;
+      if (route.kind === 'answer') {
+        if (problem.status === 'answered') {
+          infoMessage.value = '题目已作答，未覆盖原答案。';
+          return;
+        }
+        answerDraft.value = route.draft;
+        appliedProposalId.value = route.proposalId;
+        confirmed.value = false;
+        validation.value = undefined;
+      }
+    } else {
+      const deck = presentations.value.find(
+        (p) => p.id === route.presentationId && p.lessonId === route.lessonId,
+      );
+      const ids = route.kind === 'slide' ? [route.slideId] : route.slideIds;
+      if (
+        !deck ||
+        !ids.every((key) => deck.slides.some((slide) => slide.id === key))
+      )
+        throw new Error();
+      selectedPresentationId.value = deck.id;
+      await nextTick();
+      if (
+        !current() ||
+        selectedPresentationId.value !== deck.id ||
+        selectedLessonId.value !== route.lessonId
+      )
+        return;
+      selectedSlideId.value = ids[0]!;
+      if (route.kind === 'slide') aiSlideSelection.value = [];
+      if (route.kind === 'slides') {
+        assignmentAiContext.value = null;
+        receiveSlides(ids);
+        await nextTick();
+      }
+    }
+    if (
+      current() &&
+      props.page === 'ai' &&
+      currentAiContextId.value !== previous
+    ) {
+      aiCustomPrompt.value = '';
+      aiChatDraft.value = '';
+    }
+  } catch {
+    if (current())
+      errorMessage.value = '无法定位对应的课堂内容，请刷新后重新跳转。';
+  } finally {
+    if (props.navigationId === id) navigating.value = false;
+  }
+});
+
 onMounted(async () => {
   subscriptions.push(
     window.yuketang.onNetworkEntryAdded((entry) => {
@@ -617,11 +730,17 @@ onMounted(async () => {
     window.yuketang.onLessonCollectionStatusChanged(receiveCollectionStatus),
   );
   await loadWorkspace();
+  workspaceReady.value = true;
   if (panelDisposed) return;
   automationTimer = setInterval(() => {
     collectionNow.value = Date.now();
     if (props.automationOwner !== false) void automationTick();
-    else if (props.active && Date.now() - lastPanelRefresh > 5000 && !panelRefreshing) {
+    else if (
+      props.active &&
+      !navigating.value &&
+      Date.now() - lastPanelRefresh > 5000 &&
+      !panelRefreshing
+    ) {
       lastPanelRefresh = Date.now();
       panelRefreshing = true;
       void loadLessonData().finally(() => { panelRefreshing = false; });
@@ -663,14 +782,20 @@ watch([() => props.environment, selectedLessonId, selectedProblemId], () => {
   resetAnswer();
 });
 watch(
-  () => props.page,
-  (page) => {
+  [workspaceReady, () => props.active, () => props.page],
+  ([ready, active, page]) => {
     if (
+      ready &&
+      active &&
       page === 'ai' &&
+      !props.navigationId &&
       !assignmentAiContext.value &&
+      !aiSlideSelection.value.length &&
+      !aiCustomPrompt.value.trim() &&
+      !aiChatDraft.value.trim() &&
       settings.value?.aiAnalyzeLatestOnOpen
     ) {
-      void analyzeLatestProblemOnOpen();
+      void refreshAndAnalyzeLatest();
     }
   },
 );
@@ -844,7 +969,7 @@ async function connectLesson(): Promise<void> {
   }
 }
 
-async function loadLessonData(): Promise<void> {
+async function loadLessonData() {
   const lessonId = selectedLessonId.value;
   const environment = props.environment;
   if (!lessonId) return;
@@ -892,7 +1017,11 @@ async function loadLessonData(): Promise<void> {
     errorMessage.value = '部分课堂数据同步失败，请刷新重试。';
   const nextProblems = problems.value;
   const nextPresentations = presentations.value;
-  if (!nextProblems.some((problem) => problem.id === selectedProblemId.value)) {
+  if (
+    !assignmentAiContext.value &&
+    !aiSlideContextId.value &&
+    !nextProblems.some((problem) => problem.id === selectedProblemId.value)
+  ) {
     selectedProblemId.value =
       nextProblems.find((problem) => problem.status === 'available')?.id ??
       nextProblems[0]?.id ??
@@ -912,6 +1041,7 @@ async function loadLessonData(): Promise<void> {
     infoMessage.value = `已同步 ${nextPresentations.length} 份课件、${nextProblems.length} 道题目`;
     collectingLessonId.value = '';
   }
+  return problemResult.status === 'fulfilled';
 }
 
 function markSubmittedProblem(
@@ -937,7 +1067,9 @@ function setLesson(id: string): void {
   aiSlideSelection.value = [];
   aiSlideContextId.value = '';
   slidePickerOpen.value = false;
-  void run('lesson-data', loadLessonData);
+  void run('lesson-data', async () => {
+    await loadLessonData();
+  });
 }
 
 function chooseOption(index: number): void {
@@ -963,9 +1095,13 @@ function chooseOption(index: number): void {
 function openProblemSlide(): void {
   const problem = selectedProblem.value;
   if (!problem) return;
-  selectedPresentationId.value = problem.presentationId;
-  selectedSlideId.value = problem.slideId;
-  emit('selectPage', 'courseware');
+  emit('selectPage', 'courseware', {
+    kind: 'slide',
+    environment: props.environment,
+    lessonId: problem.lessonId,
+    presentationId: problem.presentationId,
+    slideId: problem.slideId,
+  });
 }
 
 async function validateAnswer(): Promise<void> {
@@ -983,12 +1119,17 @@ async function validateAnswer(): Promise<void> {
   });
 }
 function openAiForProblem(): void {
+  goToProblem('ai');
+}
+function goToProblem(page: 'ai' | 'problems'): void {
   const problem = selectedProblem.value;
-  if (!problem) return;
-  assignmentAiContext.value = null;
-  aiSlideSelection.value = [];
-  aiSlideContextId.value = '';
-  emit('selectPage', 'ai');
+  if (problem)
+    emit('selectPage', page, {
+      kind: 'problem',
+      environment: props.environment,
+      lessonId: problem.lessonId,
+      problemId: problem.id,
+    });
 }
 
 async function submitAnswer(forceRetry = false): Promise<void> {
@@ -1069,7 +1210,6 @@ function resetAnswer(): void {
       : Array.isArray(result)
         ? result.join('')
         : (result as { content: string }).content;
-  aiProposal.value = latestSessionProposal(currentAiSession.value);
   aiChatDraft.value = '';
   appliedProposalId.value = saved?.proposalId ?? '';
   confirmed.value = false;
@@ -1081,7 +1221,11 @@ function stepSlide(direction: -1 | 1): void {
   const index = activeSlideIndex.value;
   if (!presentation || index === undefined || index < 0) return;
   const slide = presentation.slides[index + direction];
-  if (slide) selectedSlideId.value = slide.id;
+  if (!slide) return;
+  for (const timer of slideSelectionTimers.values()) clearTimeout(timer);
+  slideSelectionTimers.clear();
+  if (aiSlideSelection.value.length === 1) aiSlideSelection.value = [];
+  selectedSlideId.value = slide.id;
 }
 
 async function exportPdf(): Promise<void> {
@@ -1153,20 +1297,38 @@ function clearAiSlideSelection(): void {
 
 function openAiForSelectedSlides(): void {
   assignmentAiContext.value = null;
-  if (!aiSlideSelection.value.length && selectedSlideId.value) {
-    aiSlideSelection.value = [selectedSlideId.value];
-  }
-  const slideIds = [...aiSlideSelection.value];
+  const slideIds =
+    selectedPresentationSlideCount.value > 1
+      ? selectedPresentation
+          .value!.slides.filter((s) => aiSlideSelection.value.includes(s.id))
+          .map((s) => s.id)
+      : selectedSlideId.value
+        ? [selectedSlideId.value]
+        : [];
+  if (slideIds.length)
+    emit('selectPage', 'ai', {
+      kind: 'slides',
+      environment: props.environment,
+      lessonId: selectedLessonId.value,
+      presentationId: selectedPresentationId.value,
+      slideIds,
+    });
+}
+function receiveSlides(slideIds: string[]): void {
+  aiSlideSelection.value = slideIds;
   const slideProblem =
     slideIds.length === 1
-      ? problems.value.find((problem) => problem.slideId === slideIds[0])
+      ? problems.value.find(
+          (problem) =>
+            problem.presentationId === selectedPresentationId.value &&
+            problem.slideId === slideIds[0],
+        )
       : undefined;
   selectedProblemId.value = slideProblem?.id ?? '';
   aiSlideContextId.value = slideProblem
     ? ''
-    : `slides:${selectedPresentationId.value}:${slideIds.join(',')}`;
+    : `slides:${JSON.stringify([props.environment, selectedLessonId.value, selectedPresentationId.value, slideIds])}`;
   aiCustomPrompt.value = '';
-  emit('selectPage', 'ai');
 }
 
 async function recognizeCurrentSlide(): Promise<void> {
@@ -1198,8 +1360,7 @@ async function analyzeProblem(
 ): Promise<void> {
   if (auto && assignmentAiContext.value) return;
   const problem = assignmentAiContext.value ? undefined : selectedProblem.value;
-  const contextId =
-    assignmentAiContext.value?.id ?? problem?.id ?? aiSlideContextId.value;
+  const contextId = currentAiContextId.value;
   if (!contextId) return;
   const customPrompt = auto ? '' : aiCustomPrompt.value.trim();
   if (!problem && !customPrompt) {
@@ -1210,10 +1371,32 @@ async function analyzeProblem(
   await requestAiProposal(problem, contextId, prompt, auto, false, source === 'automatic');
 }
 
+async function refreshAndAnalyzeLatest() {
+  const previous = selectedProblemId.value;
+  const loaded = await loadLessonData();
+  if (
+    !loaded ||
+    panelDisposed ||
+    !props.active ||
+    props.page !== 'ai' ||
+    props.navigationId ||
+    (selectedProblemId.value !== previous &&
+      problems.value.some((p) => p.id === previous)) ||
+    assignmentAiContext.value ||
+    aiSlideSelection.value.length ||
+    aiChatDraft.value.trim() ||
+    aiCustomPrompt.value.trim() ||
+    !settings.value?.aiAnalyzeLatestOnOpen
+  )
+    return;
+  await analyzeLatestProblemOnOpen();
+}
+
 async function analyzeLatestProblemOnOpen(): Promise<void> {
   const latest = problems.value
     .filter(
       (problem) =>
+        problem.lessonId === selectedLessonId.value &&
         problem.status === 'available' &&
         (!problem.deadlineAt || problem.deadlineAt > Date.now()),
     )
@@ -1223,7 +1406,15 @@ async function analyzeLatestProblemOnOpen(): Promise<void> {
   selectedProblemId.value = latest.id;
   aiSlideSelection.value = [];
   await nextTick();
-  if (!aiChatSessions.has(latest.id)) await analyzeProblem(false);
+  if (
+    !panelDisposed &&
+    !props.navigationId &&
+    props.active !== false &&
+    selectedProblem.value?.id === latest.id &&
+    !assignmentAiContext.value &&
+    !aiChatSessions.has(problemDraftKey(latest))
+  )
+    await analyzeProblem(false);
 }
 
 async function sendAiFollowUp(): Promise<void> {
@@ -1252,7 +1443,6 @@ function startNewAiChat(): void {
   const contextId = currentAiContextId.value;
   if (!contextId || aiRequestPending.value) return;
   aiChatSessions.delete(contextId);
-  aiProposal.value = undefined;
   appliedProposalId.value = '';
   aiCustomPrompt.value = assignmentAiContext.value?.text ?? '';
   aiChatDraft.value = '';
@@ -1312,7 +1502,6 @@ async function requestAiProposal(
     status: 'pending',
   });
   const pendingMessage = session.messages[session.messages.length - 1]!;
-  aiProposal.value = undefined;
 
   if (auto && problem) {
     void emitLocalNotice(
@@ -1332,8 +1521,8 @@ async function requestAiProposal(
         ? [...session.imageUrls]
         : [];
     proposal = await window.yuketang.generateAnswerProposal({
-      ...(session.problemId
-        ? { problemId: session.problemId }
+      ...(problem
+        ? { problemId: problem.id, lessonId: problem.lessonId }
         : { contextId: session.contextId }),
       imageUrls,
       ...(imageUrls.length ? { imageSource: 'slide' as const } : {}),
@@ -1372,9 +1561,9 @@ async function requestAiProposal(
   pendingMessage.proposal = proposal;
   pendingMessage.status = proposal.status;
   pendingMessage.content = proposalResponseText(proposal);
-  if (currentAiContextId.value === contextId) aiProposal.value = proposal;
 
   if (!auto) {
+    if (currentAiContextId.value !== contextId) return;
     infoMessage.value =
       proposal.status === 'ready'
         ? 'AI 已回复，可继续追问或采用建议。'
@@ -1550,12 +1739,23 @@ function lastAssistantIndex(messages: readonly AiChatMessage[]): number {
 
 function useProposal(): void {
   const problem = selectedProblem.value;
-  const answer = aiProposal.value?.answer;
-  if (!problem || !answer) return;
-  answerDraft.value = answerValueToDraft(answer, problem.type);
-  appliedProposalId.value = aiProposal.value?.id ?? '';
-  confirmed.value = false;
-  emit('selectPage', 'problems');
+  const proposal = latestSessionProposal(currentAiSession.value);
+  const answer = proposal?.answer;
+  if (
+    !problem ||
+    !answer ||
+    proposal.problemId !== problem.id ||
+    problem.lessonId !== selectedLessonId.value
+  )
+    return;
+  emit('selectPage', 'problems', {
+    kind: 'answer',
+    environment: props.environment,
+    lessonId: problem.lessonId,
+    problemId: problem.id,
+    draft: answerValueToDraft(answer, problem.type),
+    proposalId: proposal.id,
+  });
 }
 
 function answerValueToDraft(
@@ -2120,7 +2320,7 @@ async function onAvailableProblem(problem: ProblemContext): Promise<void> {
       // user selection changes the active problem before this tick completes.
       await requestAiProposal(
         current,
-        current.id,
+        problemDraftKey(current, environment),
         '分析这道题并给出答案建议。',
         true,
         false,
@@ -2313,7 +2513,7 @@ function clamp(value: number, min: number, max: number): number {
       <header class="panel-header">
         <div>
           <strong>助手面板</strong>
-          <span>{{ selectedLessonLabel }}</span>
+          <span :title="selectedLessonLabel">{{ selectedLessonLabel }}</span>
         </div>
         <button type="button" class="quiet-button" @click="emit('toggle')">
           收起
@@ -2334,6 +2534,34 @@ function clamp(value: number, min: number, max: number): number {
         {{ infoMessage }}
       </p>
 
+      <button
+        v-if="page === 'ai' && assignmentAiContext"
+        class="related-page-back"
+        @click="emit('selectPage', 'assignments')"
+      >
+        返回作业
+      </button>
+      <button
+        v-else-if="page === 'ai' && aiSlideSelection.length"
+        class="related-page-back"
+        @click="emit('selectPage', 'courseware')"
+      >
+        返回课件
+      </button>
+      <button
+        v-else-if="page === 'ai' && selectedProblem"
+        class="related-page-back"
+        @click="goToProblem('problems')"
+      >
+        返回题目
+      </button>
+      <button
+        v-else-if="page === 'courseware' && navigationId"
+        class="related-page-back"
+        @click="emit('selectPage', 'problems')"
+      >
+        返回题目
+      </button>
       <div class="panel-scroll">
         <div v-show="page === 'assignments' || page === 'courses'" class="panel-page">
           <KeepAlive>
@@ -4185,6 +4413,7 @@ button:disabled {
 .module-list,
 .log-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
 
@@ -4272,7 +4501,7 @@ button:disabled {
 
 .source-list article {
   display: grid;
-  grid-template-columns: 46px minmax(0, 1fr);
+  grid-template-columns: minmax(46px, max-content) minmax(0, 1fr);
   gap: 8px;
   align-items: start;
   padding: 8px 0;
@@ -4280,6 +4509,7 @@ button:disabled {
 }
 
 .source-kind {
+  max-width: 90px;
   border-radius: 4px;
   padding: 3px 5px;
   color: var(--green-strong);
@@ -4410,6 +4640,7 @@ button:focus-visible {
 .settings-actions,
 .settings-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -4834,6 +5065,7 @@ button:focus-visible {
 
 .option-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
   margin-top: 10px;
 }
@@ -4940,7 +5172,7 @@ button:focus-visible {
 
 .slide-controls {
   display: grid;
-  grid-template-columns: 70px 1fr 70px;
+  grid-template-columns: 70px minmax(0, 1fr) 70px;
   gap: 6px;
   margin-top: 8px;
 }
@@ -5154,14 +5386,16 @@ button:focus-visible {
   background: #fff9e9;
 }
 
-.settings-form {
+.settings-form,
+.profile-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
-.profile-form {
-  display: grid;
-  gap: 14px;
+.settings-form fieldset,
+.profile-connect-panel {
+  min-inline-size: 0;
 }
 
 .settings-form fieldset {
@@ -5385,11 +5619,16 @@ button:focus-visible {
 .compact-check,
 .file-field {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 7px;
   margin-top: 8px;
   color: var(--text-muted);
   font-size: 13px;
+}
+
+.file-field input {
+  flex: 1 1 230px;
 }
 
 .compact-check input {
@@ -5428,6 +5667,7 @@ button:focus-visible {
 .switch-row,
 .number-row {
   display: flex;
+  padding-block: 7px;
   min-height: 52px;
   align-items: center;
   justify-content: space-between;
@@ -5452,6 +5692,7 @@ button:focus-visible {
 }
 
 .switch-row small {
+  line-height: 1.45;
   margin-top: 3px;
   color: var(--text-muted);
   font-size: 9px;
@@ -5470,6 +5711,7 @@ button:focus-visible {
 }
 
 .number-row input {
+  flex: 0 0 104px;
   width: 104px;
 }
 
@@ -5655,6 +5897,18 @@ button:focus-visible {
 }
 
 @media (max-width: 420px) {
+  .slide-picker-toggle {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding-block: 5px;
+  }
+
+  .slide-picker-toggle > span:first-child {
+    max-width: 100%;
+  }
+
   .courseware-actions {
     grid-template-columns: 1fr;
   }

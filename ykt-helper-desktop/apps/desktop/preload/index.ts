@@ -12,6 +12,7 @@ import {
   type AppSettings,
   type BrowserEnvironment,
   type BrowserState,
+  type PanelNavigation,
   type ToolPanelAction,
   type ClassroomNotice,
   type NoticeDeliveryReport,
@@ -215,6 +216,10 @@ const api: DesktopApi = Object.freeze({
       IpcChannel.SubmitAnswer,
       input,
     ) as Promise<SubmissionResult>,
+  takePanelNavigation: (id: number) =>
+    ipcRenderer.invoke(IpcChannel.TakePanelNavigation, id) as Promise<
+      PanelNavigation | undefined
+    >,
   controlToolPanel: (action: ToolPanelAction) =>
     ipcRenderer.invoke(IpcChannel.ControlToolPanel, action) as Promise<void>,
   getBrowserState: () =>

@@ -5,12 +5,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, ipcMain } from 'electron';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 app.on('web-contents-created', (_event, contents) => {
   contents.on('console-message', (event) => {
-    if (event.level === 'error') console.error('Renderer:', event.message);
+    if (event.level === 'error')
+      console.error(
+        'Renderer:',
+        event.sourceId?.split('?')[0],
+        event.lineNumber,
+        event.message,
+      );
   });
 });
 
@@ -304,6 +310,227 @@ async function run() {
   await clickLayoutControl('收起全部');
   await until(async () =>
     (await snapshot()).panels.every((panel) => !panel.visible),
+  );
+  // Exercise the actual renderer buttons with two offline classroom problems.
+  const longToken = 'LongName_'.repeat(12);
+  const lesson = {
+    id: 'test-lesson',
+    title: '模拟课堂' + longToken,
+    status: 'active',
+  };
+  const problems = ['first', 'second'].map((id) => ({
+    id,
+    lessonId: lesson.id,
+    presentationId: 'deck',
+    slideId: id,
+    type: 'single-choice',
+    prompt: 'question-' + id + longToken,
+    options: ['one' + longToken, 'two'],
+    blanks: [],
+    result: null,
+    status: 'available',
+    unlockedAt: 1,
+    deadlineAt: null,
+  }));
+  const requests = [];
+  let submissions = 0;
+  const stub = (name, handler) => {
+    ipcMain.removeHandler(name);
+    ipcMain.handle(name, handler);
+  };
+  stub('backend:list-lessons', () => [lesson]);
+  stub('backend:list-problems', () => problems);
+  stub('backend:list-presentations', () => [
+    {
+      id: 'deck',
+      lessonId: lesson.id,
+      title: 'Deck',
+      slides: problems.map((problem, index) => ({
+        id: problem.id,
+        index,
+        title: problem.id,
+        imageUrl:
+          'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',
+        problem,
+      })),
+    },
+  ]);
+  stub('backend:submit-answer', () => {
+    submissions++;
+    throw new Error('Unexpected submission');
+  });
+  stub('ai:generate-answer-proposal', (_event, input) => {
+    requests.push(input.problemId);
+    return {
+      id: 'proposal',
+      problemId: input.problemId,
+      answer: ['B'],
+      explanation: 'mock-analysis-' + input.problemId,
+      confidence: 1,
+      status: 'ready',
+      validationIssues: [],
+    };
+  });
+  const evaluate = (id, js) => getView(id).webContents.executeJavaScript(js);
+  const click = (id, label) =>
+    evaluate(
+      id,
+      `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`,
+    );
+  const selected = (id, key) =>
+    until(
+      () =>
+        getView(id) &&
+        !getView(id).webContents.isLoading() &&
+        evaluate(
+          id,
+          `document.querySelector('.problem-choice.selected')?.textContent.includes('question-${key}')`,
+        ),
+    );
+  const focused = (id) =>
+    until(async () =>
+      (await snapshot()).panels.some(
+        (p) => p.id === id && p.focused && p.visible,
+      ),
+    );
+  await command({ action: 'open', id: 'problems' });
+  await selected('problems', 'first');
+  await evaluate(
+    'problems',
+    "document.querySelectorAll('.problem-choice')[1].click()",
+  );
+  await selected('problems', 'second');
+  await click('problems', 'AI 分析');
+  await focused('ai');
+  await selected('ai', 'second');
+  const aiId = getView('ai').webContents.id;
+  assert.deepEqual(requests, []);
+  await click('ai', '发送题目');
+  const hasReply = () =>
+    evaluate(
+      'ai',
+      "document.body.textContent.includes('mock-analysis-second')",
+    );
+  await until(hasReply);
+  await click('ai', '返回题目');
+  await focused('problems');
+  await selected('problems', 'second');
+  await command({ action: 'close', id: 'ai' });
+  await command({ action: 'open', id: 'tools' });
+  await click('tools', 'AI');
+  await focused('ai');
+  assert.equal(getView('ai').webContents.id, aiId);
+  assert(await hasReply());
+  await command({ action: 'open', id: 'problems' });
+  await evaluate(
+    'problems',
+    "document.querySelector('.problem-choice').click()",
+  );
+  await selected('problems', 'first');
+  await click('problems', 'AI 分析');
+  await selected('ai', 'first');
+  assert.equal(await hasReply(), false);
+  await evaluate(
+    'ai',
+    "document.querySelectorAll('.problem-choice')[1].click()",
+  );
+  await until(hasReply);
+  await click('ai', '采用建议并前往核对');
+  await focused('problems');
+  await selected('problems', 'second');
+  await until(() =>
+    evaluate('problems', "document.querySelector('textarea')?.value==='B'"),
+  );
+  await click('problems', '查看所在课件页');
+  await focused('courseware');
+  await until(() =>
+    evaluate(
+      'courseware',
+      "document.querySelector('.slide-picker-toggle')?.textContent.includes('2 / 2')",
+    ),
+  );
+  await click('courseware', '提问当前页');
+  await focused('ai');
+  await until(() =>
+    evaluate(
+      'ai',
+      "document.querySelector('.related-page-back')?.textContent.trim()==='返回课件'",
+    ),
+  );
+  assert(await hasReply());
+  await click('ai', '返回课件');
+  await focused('courseware');
+  const environment = (await snapshot()).environment;
+  await command({
+    action: 'open',
+    id: 'ai',
+    navigation: {
+      environment,
+      kind: 'assignment',
+      title: 'assignment-test',
+      text: 'draft-only',
+      hasEncryptedText: false,
+    },
+  });
+  await until(() =>
+    evaluate('ai', "document.querySelector('textarea')?.value==='draft-only'"),
+  );
+  await click('ai', '返回作业');
+  await focused('assignments');
+  for (const problemId of ['first', 'second', 'first'])
+    await command({
+      action: 'open',
+      id: 'ai',
+      navigation: {
+        environment,
+        kind: 'problem',
+        lessonId: lesson.id,
+        problemId,
+      },
+    });
+  await selected('ai', 'first');
+  assert.equal(
+    await evaluate('ai', "document.querySelector('textarea')?.value"),
+    '',
+  );
+  assert.deepEqual(requests, ['second']);
+  assert.equal(submissions, 0);
+  // Check the native viewport, including grid tracks that protrude into page padding.
+  for (const id of ['classroom', 'problems', 'ai', 'settings', 'courseware']) {
+    await command({ action: 'open', id });
+    await until(
+      () =>
+        getView(id) &&
+        !getView(id).webContents.isLoading() &&
+        evaluate(id, "!!document.querySelector('.panel-page')"),
+    );
+    if (id === 'classroom')
+      await until(() =>
+        evaluate(id, "!!document.querySelector('.selection-row')"),
+      );
+    for (const width of [360, 440, 560]) {
+      await command({
+        action: 'bounds',
+        id,
+        bounds: { x: 20, y: 120, width, height: 420 },
+      });
+      await until(() => evaluate(id, 'innerWidth===' + width));
+      const overflow = await evaluate(
+        id,
+        `[...document.querySelectorAll('.panel-scroll,.panel-page,.option-list,.problem-context,.selection-list,.settings-form,fieldset,.slide-controls, .file-field')].filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className||el.tagName)`,
+      );
+      assert.deepEqual(
+        overflow,
+        [],
+        id + ' overflows at ' + width + 'px: ' + overflow.join(', '),
+      );
+    }
+  }
+  console.log(
+    'Floating layout passed: long names, questions and options at three widths.',
+  );
+  console.log(
+    'AI panel navigation passed: same view, isolated conversations, answer draft, no submission.',
   );
   console.log(
     'Desktop panel smoke test passed: multi-open, cached draft, keyboard move, resize clamping, stacking, and Escape.',

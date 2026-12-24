@@ -1,4 +1,4 @@
-import type { ToolPanelAction } from './tool-panels.js';
+import type { PanelNavigation, ToolPanelAction } from './tool-panels.js';
 import type { AssignmentDetail, AssignmentAsset } from './assignment-detail.js';
 import type {
   WebProbeReport,
@@ -81,6 +81,7 @@ export const IpcChannel = {
   ValidateAnswer: 'backend:validate-answer',
   SubmitAnswer: 'backend:submit-answer',
   GetBrowserState: 'browser:get-state',
+  TakePanelNavigation: 'browser:take-panel-navigation',
   ControlToolPanel: 'browser:control-tool-panel',
   SelectBrowserEnvironment: 'browser:select-environment',
   BrowserBack: 'browser:back',
@@ -183,6 +184,7 @@ export interface DesktopApi {
   validateAnswer(input: AnswerInput): Promise<ValidationResult>;
   submitAnswer(input: AnswerInput): Promise<SubmissionResult>;
   getBrowserState(): Promise<BrowserState>;
+  takePanelNavigation(id: number): Promise<PanelNavigation | undefined>;
   controlToolPanel(action: ToolPanelAction): Promise<void>;
   selectBrowserEnvironment(environment: BrowserEnvironment): Promise<void>;
   browserBack(): Promise<void>;

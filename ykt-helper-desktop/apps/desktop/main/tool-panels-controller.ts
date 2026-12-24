@@ -1,6 +1,7 @@
-import type { BrowserWindow, WebContentsView } from 'electron';
+import type { BrowserWindow, WebContents, WebContentsView } from 'electron';
 import type {
   PanelBounds,
+  PanelNavigation,
   ToolPanelAction,
   ToolPanelId,
   ToolPanelState,
@@ -8,6 +9,7 @@ import type {
 
 interface Entry {
   view: WebContentsView;
+  navigation?: PanelNavigation;
   state: ToolPanelState;
   restore: PanelBounds | undefined;
 }
@@ -24,6 +26,7 @@ export class ToolPanelsController {
   #order: ToolPanelId[] = [];
   #area: PanelBounds = { x: 0, y: 104, width: 1180, height: 696 };
   #destroyed = false;
+  #navigationId = 0;
   constructor(
     private readonly window: BrowserWindow,
     private readonly createView: (id: ToolPanelId) => WebContentsView,
@@ -41,12 +44,24 @@ export class ToolPanelsController {
     this.ensure('tools');
   }
 
+  // Only the destination can consume the payload, even on a cold start.
+  takeNavigation(sender: WebContents, id: number): PanelNavigation | undefined {
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    for (const entry of this.#entries.values()) {
+      if (entry.view.webContents !== sender || entry.state.navigationId !== id)
+        continue;
+      const navigation = entry.navigation;
+      delete entry.navigation;
+      return navigation;
+    }
+    return undefined;
+  }
+
   control(command: ToolPanelAction): void {
     if (this.#destroyed) return;
     if (command.action === 'hide-all') {
       for (const entry of this.#entries.values()) {
-        entry.state.visible = false;
-        entry.state.focused = false;
+        this.hide(entry);
       }
       this.apply();
       this.window.webContents.focus();
@@ -60,6 +75,10 @@ export class ToolPanelsController {
       if (!entry) return;
       switch (command.action) {
         case 'open':
+          if (command.navigation) {
+            entry.navigation = command.navigation;
+            entry.state.navigationId = ++this.#navigationId;
+          }
           entry.state.visible = true;
           this.focus(command.id);
           break;
@@ -68,8 +87,7 @@ export class ToolPanelsController {
           break;
         case 'close': {
           const hadFocus = entry.state.focused;
-          entry.state.visible = false;
-          entry.state.focused = false;
+          this.hide(entry);
           if (hadFocus) {
             const next = [...this.#order]
               .reverse()
@@ -107,6 +125,13 @@ export class ToolPanelsController {
       this.apply();
     }
     this.changed();
+  }
+
+  private hide(entry: Entry): void {
+    entry.state.visible = false;
+    entry.state.focused = false;
+    delete entry.navigation;
+    delete entry.state.navigationId;
   }
 
   layout(area: PanelBounds): void {

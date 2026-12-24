@@ -423,9 +423,17 @@ describe('LLM automation settings', () => {
       await nextTick();
 
       panel.openAiForProblem();
+      expect(emit).toHaveBeenCalledWith(
+        'selectPage',
+        'ai',
+        expect.objectContaining({
+          kind: 'problem',
+          lessonId: problem.lessonId,
+          problemId: problem.id,
+        }),
+      );
       await panel.analyzeProblem(false);
 
-      expect(emit).toHaveBeenCalledWith('selectPage', 'ai');
       expect(api.generateAnswerProposal).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           problemId: problem.id,
@@ -613,6 +621,54 @@ describe('question text and option labels', () => {
   });
 });
 
+it('ignores late navigation after another request and never auto-sends a targeted draft', async () => {
+  const { panel, props, api } = setupPanel(
+    { aiAnalyzeLatestOnOpen: true },
+    false,
+  );
+  const delayed = Promise.withResolvers<unknown>();
+  const assignment = {
+    kind: 'assignment',
+    environment: props.environment,
+    title: 'test',
+    text: 'latest',
+    hasEncryptedText: false,
+  };
+  const take = vi
+    .fn()
+    .mockReturnValueOnce(delayed.promise)
+    .mockResolvedValueOnce(assignment);
+  Object.assign(api, { takePanelNavigation: take });
+  Object.assign(props, { navigationId: 1, active: true, page: 'ai' });
+  panel.workspaceReady.value = true;
+  await nextTick();
+  Object.assign(props, { navigationId: 2 });
+  await nextTick();
+  await nextTick();
+  delayed.resolve({ ...assignment, text: 'obsolete' });
+  await nextTick();
+  await nextTick();
+  expect(panel.aiCustomPrompt.value).toBe('latest');
+  expect(panel.navigating.value).toBe(false);
+  expect(api.generateAnswerProposal).not.toHaveBeenCalled();
+  expect(api.submitAnswer).not.toHaveBeenCalled();
+});
+
+it('isolates AI sessions when two lessons reuse a problem ID', async () => {
+  const { panel, problem, api } = setupPanel({});
+  panel.selectedProblemId.value = problem.id;
+  await nextTick();
+  await panel.analyzeProblem(false);
+  const first = panel.currentAiSession.value.id;
+  panel.selectedLessonId.value = 'other';
+  panel.problems.value = [{ ...problem, lessonId: 'other' }];
+  await nextTick();
+  expect(panel.currentAiSession.value).toBeUndefined();
+  await panel.analyzeProblem(false);
+  expect(panel.currentAiSession.value.id).not.toBe(first);
+  expect(api.submitAnswer).not.toHaveBeenCalled();
+});
+
 function setupPanel(settings: Record<string, boolean>, automationOwner = true) {
   vi.useFakeTimers();
   const problem: ProblemContext = {
@@ -708,9 +764,14 @@ it('prefills assignment extraction in AI without auto-send or leaking classroom/
     hasEncryptedText: true,
   };
   panel.explainAssignment(draft);
+  expect(emit).toHaveBeenCalledWith(
+    'selectPage',
+    'ai',
+    expect.objectContaining({ kind: 'assignment', ...draft }),
+  );
+  panel.receiveAssignment(draft);
   props.page = 'ai';
   await nextTick();
-  expect(emit).toHaveBeenCalledWith('selectPage', 'ai');
   expect(panel.aiCustomPrompt.value).toBe(draft.text);
   expect(api.generateAnswerProposal).not.toHaveBeenCalled();
   panel.aiCustomPrompt.value = '已检查并修改的题干';
@@ -749,4 +810,59 @@ it('does not run background automation in additional feature panels', async () =
   expect(api.generateAnswerProposal).not.toHaveBeenCalled();
   expect(api.submitAnswer).not.toHaveBeenCalled();
   expect(api.listProblems).not.toHaveBeenCalled();
+});
+
+it('refreshes a cached AI panel before analysis and skips failed refreshes', async () => {
+  const { panel, props, problem, api } = setupPanel(
+    { aiAnalyzeLatestOnOpen: true },
+    false,
+  );
+  Object.assign(props, { active: true, page: 'ai' });
+  api.listProblems.mockRejectedValueOnce(new Error('offline'));
+  await panel.refreshAndAnalyzeLatest();
+  expect(api.generateAnswerProposal).not.toHaveBeenCalled();
+  api.listProblems.mockResolvedValueOnce([{ ...problem, id: 'fresh' }]);
+  await panel.refreshAndAnalyzeLatest();
+  expect(api.generateAnswerProposal).toHaveBeenCalledWith(
+    expect.objectContaining({ lessonId: problem.lessonId, problemId: 'fresh' }),
+  );
+});
+it('uses the displayed classroom proposal after leaving assignment mode', async () => {
+  const { panel, problem, emit } = setupPanel({});
+  panel.selectedProblemId.value = problem.id;
+  await nextTick();
+  await panel.analyzeProblem(false);
+  panel.receiveAssignment({
+    title: 'assignment',
+    text: 'help',
+    hasEncryptedText: false,
+  });
+  panel.assignmentAiContext.value = null;
+  panel.useProposal();
+  expect(emit).toHaveBeenCalledWith(
+    'selectPage',
+    'problems',
+    expect.objectContaining({
+      kind: 'answer',
+      proposalId: 'proposal-1',
+      draft: 'A',
+    }),
+  );
+});
+it('asks about the current page after stepping back from a single selection', async () => {
+  const { panel, emit } = setupPanel({});
+  panel.presentations.value = [
+    { id: 'deck', slides: [{ id: 'one' }, { id: 'two' }] },
+  ];
+  panel.selectedPresentationId.value = 'deck';
+  await nextTick();
+  panel.selectedSlideId.value = 'two';
+  panel.aiSlideSelection.value = ['two'];
+  panel.stepSlide(-1);
+  panel.openAiForSelectedSlides();
+  expect(emit).toHaveBeenCalledWith(
+    'selectPage',
+    'ai',
+    expect.objectContaining({ slideIds: ['one'] }),
+  );
 });

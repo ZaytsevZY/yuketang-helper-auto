@@ -62,6 +62,10 @@ export class BrowserController {
     this.applyActiveBounds();
   }
 
+  takePanelNavigation(sender: WebContents, id: number) {
+    return this.#panels?.takeNavigation(sender, id);
+  }
+
   controlToolPanel(action: ToolPanelAction): void {
     if (!this.#panels) throw new Error('Tool panels are not available.');
     this.#panels.control(action);
