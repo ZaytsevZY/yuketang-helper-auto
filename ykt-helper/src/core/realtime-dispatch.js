@@ -16,6 +16,12 @@ export function dispatchRealtimeMessage(message, {
   let handled = true;
 
   switch (realtime?.kind) {
+    case 'display':
+    case 'extendtime':
+    case 'random-pick':
+    case 'classroom-notification':
+      handlers.onLiveEvent?.(realtime, options);
+      break;
     case 'timeline':
       handlers.onFetchTimeline?.(realtime.timeline, options);
       break;

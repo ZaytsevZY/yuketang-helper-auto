@@ -864,6 +864,10 @@ export function updatePresentationList() {
       <span>${presentation.title || `课件 ${id}`}</span>
       <i class="fas fa-download download-btn" title="下载课件"></i>
     `;
+    const marker = document.createElement('small');
+    marker.dataset.teacherDeck = String(id);
+    marker.dataset.pages = String(presentation.slides?.length ?? 0);
+    titleEl.querySelector('span').appendChild(marker);
     cont.appendChild(titleEl);
 
     titleEl.querySelector('.download-btn')?.addEventListener('click', (e) => {
@@ -974,6 +978,15 @@ export function updatePresentationList() {
 
     cont.appendChild(slidesWrap);
     listEl.appendChild(cont);
+  }
+  updateTeacherPage();
+}
+
+export function updateTeacherPage() {
+  const display = repo.teacherDisplays.get(repo.currentLessonId);
+  for (const marker of document.querySelectorAll('#ykt-presentation-list [data-teacher-deck]')) {
+    marker.textContent = display?.presentationId === marker.dataset.teacherDeck &&
+      display.page && display.page <= Number(marker.dataset.pages) ? ' · 老师正在展示第 ' + display.page + ' 页' : '';
   }
 }
 

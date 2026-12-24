@@ -562,9 +562,7 @@ class BaselineFacade implements YuketangFacade {
   }
 
   async listPresentations(lessonId: string): Promise<readonly Presentation[]> {
-    return [
-      ...(this.lessons.getSession(lessonId)?.presentations.values() ?? []),
-    ];
+    return this.lessons.getSession(lessonId)?.listPresentations() ?? [];
   }
 
   async listProblems(lessonId: string): Promise<readonly ProblemContext[]> {

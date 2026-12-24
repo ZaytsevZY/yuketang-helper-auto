@@ -25,6 +25,8 @@ export function installWSInterceptor({ getRuntimeMode = () => 'desktop' } = {}) 
     return envType;
   }
 
+  const displayOwners = new Map();
+
   class MyWebSocket extends WebSocket {
     static handlers = [];
     static addHandler(h) { this.handlers.push(h); }
@@ -59,25 +61,49 @@ MyWebSocket.addHandler((ws, url) => {
     }
     console.log('[雨课堂助手][INFO] 检测到雨课堂WebSocket连接:', wsPath);
 
-    // 发送侧拦截（可用于调试）
+    let lessonId = null;
+    let userId = null;
+    let finished = false;
+    const releaseDisplay = () => {
+      if (displayOwners.get(lessonId) !== ws) return;
+      displayOwners.delete(lessonId);
+      actions.clearTeacherPage(lessonId);
+    };
     ws.intercept((message) => {
-      console.log('[雨课堂助手][INFO] WebSocket发送:', message);
+      if (message.op !== 'hello') return;
+      releaseDisplay();
+      lessonId = String(message.lessonid ?? message.lessonId ?? message.lesson_id ?? '');
+      userId = String(message.userid ?? message.userId ?? getUserIdSafe() ?? '');
+      finished = false;
     });
+
+    ws.addEventListener('close', releaseDisplay);
 
     // 接收侧统一分发
     ws.listen((message) => {
       try {
         console.log('[雨课堂助手][INFO] WebSocket接收:', message);
+        const source = message.lessonid ?? message.lessonId ?? message.lesson_id;
+        if (lessonId && source != null && String(source) !== lessonId) return;
+        const classroom = lessonId || String(source ?? repo.currentLessonId ?? '');
         const dispatched = dispatchRealtimeMessage(message, {
           getRuntimeMode,
           handlers: {
+            onLiveEvent(event, options) {
+              if (finished || !classroom) return;
+              if (event.kind === 'display' && !options.notificationOnly) {
+                lessonId ||= classroom;
+                displayOwners.set(classroom, ws);
+              }
+              actions.onLiveEvent(event, classroom, userId || String(getUserIdSafe() ?? ''), options);
+            },
             onFetchTimeline(timeline, options) {
               console.log('[雨课堂助手][INFO] 收到时间线:', message.timeline);
-              actions.onFetchTimeline(timeline, options);
+              actions.onFetchTimeline(timeline, { ...options, lessonId: classroom });
             },
             onUnlockProblem(problem, options) {
               console.log('[雨课堂助手][INFO] 收到解锁问题:', message.problem);
-              actions.onUnlockProblem(problem, options);
+              actions.onUnlockProblem(problem, { ...options, lessonId: classroom });
             },
             onPublishEvent(event, options) {
               console.log('[雨课堂助手][INFO] 收到课堂发布:', event);
@@ -85,7 +111,9 @@ MyWebSocket.addHandler((ws, url) => {
             },
             onLessonFinished(options) {
               console.log('[雨课堂助手][INFO] 课程结束');
-              actions.onLessonFinished(options);
+              finished = true;
+              displayOwners.delete(classroom);
+              actions.onLessonFinished({ ...options, lessonId: classroom });
             },
           },
         });

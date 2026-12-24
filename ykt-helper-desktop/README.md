@@ -39,6 +39,16 @@ node node_modules/electron/install.js
 
 `Cannot find native binding` 的 npm optional-dependencies 提示不一定是真正原因；Windows 应用控制阻止加载也可能产生该提示（[Electron #52481](https://github.com/electron/electron/issues/52481)）。请根据内层 `cause` 排查，不要直接删除项目锁文件或关闭系统安全策略。下载失败时可使用本文末尾的 Electron 镜像配置后重试安装命令。
 
+## 课堂实时事件
+
+课件页显示老师正在展示的课件和页码，用户可独立翻页。桌面端和浏览器脚本共用[事件解析模块](packages/contracts/src/live-classroom.ts)，参考了 [course_helper 的事件类型](https://github.com/AneryCoft/course_helper/blob/master/lib/pages/presentation/connect.dart)。浏览器脚本构建时直接打包此模块，无需先构建桌面端。
+
+- `hello` 优先恢复时间线中的最近放映位置，`showpresentation`、`slide` 和 `slidenav` 更新教师页。课件列表的 `teacherPage` 从 1 开始，课件未加载或页码无法确认时省略。放映结束和断线清除页码，课堂仍可继续。
+- `extendtime` 更新倒计时。没有题号时只处理唯一可确认的限时题。没有事件 ID 和时间戳时，同一题两秒内相同的延时按重复消息处理。
+- `callpaused` 仅在随机点名命中当前账号时提醒，可在设置中关闭“随机点到我”。`notification` 使用“其他发布和课堂通知”开关。位置签到仅提示用户在官方页面操作。
+
+以上行为已用模拟消息测试，各服务器的真实消息格式仍需分别验证。
+
 ## 作业 / 考试
 
 顶部新增“作业”栏。切换到**荷塘雨课堂**，在内嵌网页完成登录，再点击刷新，可查看课程作业、考试、截止时间、剩余时间和逐题作答状态；支持按课程或标题搜索、类型与状态筛选，并可直接打开对应的学生端作业或考试页面。

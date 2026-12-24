@@ -66,6 +66,142 @@ describe('classroom publish lifecycle', () => {
     ]);
     expect(await fixture.runtime.facade.listProblems('7')).toHaveLength(2);
   });
+
+  it('tracks the teacher independently through a late join, revisits and end of show', async () => {
+    const { runtime, receive, loadPresentation, notices } =
+      await createFixture();
+    const page = async () =>
+      (await runtime.facade.listPresentations('7'))[0]?.teacherPage;
+    await receive({
+      op: 'hello',
+      presentation: 8,
+      slideindex: 1,
+      timeline: [
+        { type: 'slide', pres: 9, si: 1, dt: 100 },
+        { type: 'slide', pres: 9, si: 2, dt: 101 },
+        { type: 'problem', prob: 11, limit: 100 },
+      ],
+    });
+    await loadPresentation();
+    expect(await page()).toBe(2);
+    await receive({ op: 'slide', slideindex: 1, dt: 99 });
+    await receive({ op: 'slide', slideindex: 999 });
+    await receive({ op: 'slidenav', lessonid: 77, slide: { si: 1 } });
+    expect(await page()).toBe(2);
+    const turn = { op: 'slidenav', slide: { si: 1 } };
+    await receive(turn);
+    expect(await page()).toBe(1);
+    await receive({ op: 'slide', slideindex: 2 });
+    expect(await page()).toBe(2);
+    await receive(turn);
+    expect(await page()).toBe(1);
+    await receive({ op: 'showfinished', event: { code: 'SHOW_FINISH' } });
+    expect(await page()).toBeUndefined();
+    expect((await runtime.facade.listLessons())[0]?.status).toBe('active');
+    await receive({ op: 'showpresentation', presentation: 9, slideindex: 2 });
+    expect(await page()).toBe(2);
+    await receive({ op: 'showpresentation', presentation: 10, slideindex: 1 });
+    expect(await page()).toBeUndefined();
+    expect(notices).toEqual([]);
+    await receive({ op: 'hello', message: 'lesson finished' });
+    await receive({ op: 'showpresentation', presentation: 9, slideindex: 1 });
+    expect(await page()).toBeUndefined();
+    expect(notices.map((n) => n.kind)).toEqual(['lesson-finished']);
+  });
+
+  it('uses the connected deck for page-only frames and clears it on disconnect', async () => {
+    const { runtime, receive, loadPresentation, disconnect } =
+      await createFixture();
+    await loadPresentation();
+    await receive({ op: 'slide', slideindex: 2 });
+    expect((await runtime.facade.listPresentations('7'))[0]?.teacherPage).toBe(
+      2,
+    );
+    await disconnect();
+    expect(
+      (await runtime.facade.listPresentations('7'))[0]?.teacherPage,
+    ).toBeUndefined();
+    expect((await runtime.facade.listLessons())[0]?.status).toBe('active');
+  });
+
+  it('extends only the matching round and preserves extensions across timeline replay', async () => {
+    const { runtime, receive, loadPresentation, finish } =
+      await createFixture();
+    const dt = Date.now();
+    const problem = { prob: 11, dt, limit: 30 };
+    const deadline = async () =>
+      (await runtime.facade.getProblem('11')).deadlineAt;
+    await receive({ op: 'unlockproblem', problem });
+    await receive({
+      op: 'extendtime',
+      eventId: 'first',
+      problem: { prob: 11, extend: 5 },
+    });
+    await loadPresentation();
+    expect(await deadline()).toBe(dt + 35000);
+    await receive({
+      op: 'extendtime',
+      eventId: 'first',
+      problem: { prob: 11, extend: 5 },
+    });
+    await receive({
+      op: 'extendtime',
+      eventId: 'second',
+      problem: { extend: '5' },
+    });
+    await receive({
+      op: 'fetchtimeline',
+      timeline: [{ type: 'problem', ...problem }],
+    });
+    expect(await deadline()).toBe(dt + 40000);
+    await receive({ op: 'unlockproblem', problem: { ...problem, prob: 12 } });
+    await receive({ op: 'extendtime', problem: { extend: 60 } });
+    await receive({ op: 'extendtime', problem: { prob: 11, extend: -1 } });
+    await receive({
+      op: 'extendtime',
+      problem: { prob: 11, extend: 60, dt: dt - 1000 },
+    });
+    expect(await deadline()).toBe(dt + 40000);
+    expect((await runtime.facade.getProblem('12')).deadlineAt).toBe(dt + 30000);
+    await receive({ op: 'problemanswered', problemId: 11, answer: ['A'] });
+    await receive({ op: 'extendtime', problem: { prob: 11, extend: 2 } });
+    expect(await runtime.facade.getProblem('11')).toMatchObject({
+      status: 'answered',
+      deadlineAt: dt + 42000,
+    });
+    await finish();
+    await receive({ op: 'extendtime', problem: { prob: 11, extend: 30 } });
+    expect(await deadline()).toBe(dt + 42000);
+  });
+
+  it('notifies only the selected account and does not forward untrusted notification content', async () => {
+    const { receive, notices, finish } = await createFixture();
+    const pick = {
+      op: 'callpaused',
+      uid: 42,
+      event: { code: 'RANDOM_PICK', dt: Date.now() },
+    };
+    await receive({ ...pick, uid: '43' });
+    await receive({ ...pick, event: { code: 'OTHER' } });
+    await receive({ ...pick, lessonId: '8' });
+    expect(notices).toHaveLength(0);
+    await receive(pick);
+    await receive(pick);
+    await receive({
+      op: 'notification',
+      notifications: [
+        { code: 'location_checkin_need_sign', content: 'secret' },
+      ],
+    });
+    expect(notices.map((n) => n.kind)).toEqual([
+      'random-pick',
+      'classroom-notification',
+    ]);
+    expect(JSON.stringify(notices)).not.toContain('secret');
+    await finish();
+    await receive({ ...pick, eventId: 'late' });
+    expect(notices.at(-1)?.kind).toBe('lesson-finished');
+  });
 });
 
 async function createFixture() {
@@ -125,6 +261,13 @@ async function createFixture() {
     });
 
   return {
+    receive,
+    disconnect: () =>
+      collector.observeWebSocket({
+        requestId: 'browser-ws',
+        direction: 'closed',
+        payload: null,
+      }),
     runtime,
     notices,
     publish: (problemId: string) =>

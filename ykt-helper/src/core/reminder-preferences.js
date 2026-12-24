@@ -5,6 +5,8 @@ const EVENT_PREFERENCE_KEYS = {
   'assessment-publish': 'notifyAssessmentPublishes',
   'courseware-publish': 'notifyCoursewarePublishes',
   'other-publish': 'notifyOtherPublishes',
+  'random-pick': 'notifyRandomPick',
+  'classroom-notification': 'notifyOtherPublishes',
   'lesson-finished': 'notifyLessonFinished',
   'auto-answer-scheduled': 'notifyAutoAnswerScheduled',
   'auto-answer-started': 'notifyAutoAnswerStarted',
@@ -21,6 +23,7 @@ export const REMINDER_DEFAULTS = {
   notifyAssessmentPublishes: true,
   notifyCoursewarePublishes: true,
   notifyOtherPublishes: true,
+  notifyRandomPick: true,
   notifyLessonFinished: true,
   notifyAutoAnswerScheduled: true,
   notifyAutoAnswerStarted: true,
@@ -55,8 +58,14 @@ export const REMINDER_EVENT_OPTIONS = [
   {
     kind: 'other-publish',
     key: 'notifyOtherPublishes',
-    label: '其他课堂发布',
-    detail: '服务器发送无法细分的发布事件时提醒。',
+    label: '其他发布和课堂通知',
+    detail: '收到其他发布或课堂通知时提醒。',
+  },
+  {
+    kind: 'random-pick',
+    key: 'notifyRandomPick',
+    label: '随机点到我',
+    detail: '只在确认老师点到当前账号时提醒。',
   },
   {
     kind: 'lesson-finished',

@@ -42,6 +42,8 @@ export interface LessonFixture {
 }
 
 export type ClassroomNoticeKind =
+  | 'random-pick'
+  | 'classroom-notification'
   | 'problem-start'
   | 'assessment-publish'
   | 'courseware-publish'

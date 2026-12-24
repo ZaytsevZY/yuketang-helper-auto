@@ -98,6 +98,7 @@ export const ui = {
   saveConfig,
 
   updatePresentationList: PresPanel.updatePresentationList,
+  updateTeacherPage: PresPanel.updateTeacherPage,
   updateSlideView: PresPanel.updateSlideView,
   askAIForCurrent: AIPanel.askAIForCurrent,
   updateProblemList: ProbListPanel.updateProblemList,

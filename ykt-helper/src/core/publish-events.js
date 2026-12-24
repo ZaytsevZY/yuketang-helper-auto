@@ -1,3 +1,4 @@
+import { parseLiveClassroomEvent } from './live-classroom.js';
 import { REMINDER_DEFAULTS, isReminderEnabled } from './reminder-preferences.js';
 
 const ASSESSMENT_MARKERS = ['problem', 'quiz', 'exam', 'test', 'exercise', 'paper'];
@@ -156,6 +157,8 @@ export function isPublishReminderEnabled(event, config = {}) {
 export function getRealtimeEvent(message) {
   const op = normalizeOp(message);
 
+  const live = parseLiveClassroomEvent(op, message ?? {});
+  if (live) return live;
   if (op === 'fetchtimeline') return { kind: 'timeline', timeline: message?.timeline };
   if (op === 'unlockproblem') {
     const rawProblem = message?.problem;
@@ -164,7 +167,6 @@ export function getRealtimeEvent(message) {
       : { ...message, prob: message?.prob ?? rawProblem ?? message?.problemid };
     return { kind: 'unlockproblem', problem };
   }
-  if (op === 'lessonfinished') return { kind: 'lessonfinished' };
 
   const event = classifyPublishEvent(message);
   return event ? { kind: 'publish', event } : null;

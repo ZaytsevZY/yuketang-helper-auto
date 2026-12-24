@@ -16,3 +16,4 @@ export * from './web-probe.js';
 export * from './assignment-detail.js';
 export * from './course-progress.js';
 export * from './tool-panels.js';
+export * from './live-classroom.js';

@@ -330,6 +330,7 @@ export class YuketangActiveClient {
       lessonToken,
       userId: this.sessions.userId(environment),
       onMessage,
+      onDisconnect: () => void onMessage({ op: 'collectiondisconnected' }),
     });
   }
 

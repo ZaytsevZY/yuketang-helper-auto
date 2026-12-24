@@ -1,3 +1,4 @@
+import ts from 'typescript';
 import resolve from '@rollup/plugin-node-resolve';
 import commonjs from '@rollup/plugin-commonjs';
 import replace from '@rollup/plugin-replace';
@@ -31,6 +32,17 @@ export default {
   // 版本化产物用于发布；固定文件名专供本地调试页，避免每次升级版本都修改 HTML。
   output: [makeOutput(OUT_FILE), makeOutput(DEBUG_OUT_FILE)],
   plugins: [
+    {
+      name: 'shared-classroom-protocol',
+      transform(source, id) {
+        if (id.endsWith('/contracts/src/live-classroom.ts')) {
+          const { outputText } = ts.transpileModule(source, {
+            compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+          });
+          return { code: outputText, map: null };
+        }
+      },
+    },
     // 允许 import 模板与样式为字符串（与现有用法一致）
     string({ include: ['**/*.html', '**/*.css'] }),
 

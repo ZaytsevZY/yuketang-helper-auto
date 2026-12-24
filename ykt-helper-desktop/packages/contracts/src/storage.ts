@@ -16,6 +16,7 @@ export interface AppSettings {
   readonly notifyAssessmentPublishes: boolean;
   readonly notifyCoursewarePublishes: boolean;
   readonly notifyOtherPublishes: boolean;
+  readonly notifyRandomPick: boolean;
   readonly notifyLessonFinished: boolean;
   readonly notifyAutoAnswerScheduled: boolean;
   readonly notifyAutoAnswerStarted: boolean;
@@ -55,6 +56,7 @@ export const DefaultAppSettings: AppSettings = Object.freeze({
   notifyAssessmentPublishes: true,
   notifyCoursewarePublishes: true,
   notifyOtherPublishes: true,
+  notifyRandomPick: true,
   notifyLessonFinished: true,
   notifyAutoAnswerScheduled: true,
   notifyAutoAnswerStarted: true,

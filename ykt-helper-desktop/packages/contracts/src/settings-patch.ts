@@ -12,6 +12,7 @@ const BOOLEAN_KEYS = [
   'notifyAssessmentPublishes',
   'notifyCoursewarePublishes',
   'notifyOtherPublishes',
+  'notifyRandomPick',
   'notifyLessonFinished',
   'notifyAutoAnswerScheduled',
   'notifyAutoAnswerStarted',

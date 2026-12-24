@@ -1,3 +1,4 @@
+import { TeacherDisplay, type TimeExtensions } from '@ykt/contracts';
 import type {
   AnswerValue,
   Lesson,
@@ -21,7 +22,21 @@ export class LessonSession {
   readonly slides = new Map<string, Slide>();
   readonly problems = new Map<string, Problem>();
   readonly problemStates = new Map<string, ProblemRuntimeState>();
+  readonly display = new TeacherDisplay();
+  readonly extensions = new Map<string, TimeExtensions>();
   #lesson: Lesson;
+
+  listPresentations(): Presentation[] {
+    const { presentationId, page } = this.display;
+    return [...this.presentations.values()].map((deck) =>
+      this.#lesson.status === 'active' &&
+      deck.id === presentationId &&
+      page &&
+      deck.slides[page - 1]
+        ? { ...deck, teacherPage: page }
+        : deck,
+    );
+  }
 
   constructor(lesson: Lesson) {
     this.#lesson = { ...lesson };
@@ -32,13 +47,17 @@ export class LessonSession {
   }
 
   setLessonStatus(status: Lesson['status']): void {
+    if (status === 'ended') {
+      this.display.clear();
+      this.extensions.clear();
+    }
     this.#lesson = { ...this.#lesson, status };
   }
 
   updateLesson(lesson: Lesson): void {
+    this.setLessonStatus(lesson.status);
     this.#lesson = {
       ...this.#lesson,
-      status: lesson.status,
       title: lesson.title || this.#lesson.title,
     };
   }
@@ -83,6 +102,12 @@ export class LessonSession {
   ): void {
     const problem = this.problems.get(problemId);
     const previous = this.problemStates.get(problemId);
+    if (previous?.unlockedAt != null) {
+      if (previous.unlockedAt > unlockedAt) return;
+      if (previous.unlockedAt === unlockedAt && previous.deadlineAt !== null)
+        deadlineAt = Math.max(previous.deadlineAt, deadlineAt ?? 0);
+      if (previous.unlockedAt !== unlockedAt) this.extensions.delete(problemId);
+    }
     this.problemStates.set(problemId, {
       problemId,
       presentationId,

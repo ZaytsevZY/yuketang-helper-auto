@@ -1,3 +1,4 @@
+import { isDuplicateMessage } from './message-dedup.js';
 import {
   BrowserEnvironment,
   type AnswerValue,
@@ -412,7 +413,14 @@ export class BrowserLessonCollector {
 
   async observeWebSocket(input: ObservedBrowserWebSocketFrame): Promise<void> {
     if (input.direction === 'closed') {
+      const lessonId = this.#socketLessons.get(input.requestId);
       this.#socketLessons.delete(input.requestId);
+      if (lessonId && ![...this.#socketLessons.values()].includes(lessonId)) {
+        await this.#lessons.get(lessonId)?.listener({
+          type: 'message',
+          message: { op: 'collectiondisconnected' },
+        });
+      }
       return;
     }
     const message = parseJson(input.payload ?? '');
@@ -422,6 +430,8 @@ export class BrowserLessonCollector {
       const lessonId = helloLessonId(message);
       if (lessonId && this.#lessons.has(lessonId)) {
         this.#socketLessons.set(input.requestId, lessonId);
+      } else if (lessonId) {
+        this.#socketLessons.delete(input.requestId);
       }
       return;
     }
@@ -430,9 +440,7 @@ export class BrowserLessonCollector {
     if (!lessonId) return;
     const watch = this.#lessons.get(lessonId);
     if (!watch) return;
-    const key = eventKey(message);
-    if (watch.seenMessages.has(key)) return;
-    watch.seenMessages.add(key);
+    if (isDuplicateMessage(watch.seenMessages, message)) return;
     await watch.listener({ type: 'message', message });
   }
 
@@ -877,14 +885,6 @@ function reportSlideId(
     hash = Math.imul(hash, 16_777_619);
   }
   return `report-${lessonId}-${(hash >>> 0).toString(36) || fallbackIndex}`;
-}
-
-function eventKey(value: unknown): string {
-  const message = record(value);
-  const explicit = message?.eventId ?? message?.messageId ?? message?.id;
-  return typeof explicit === 'string' || typeof explicit === 'number'
-    ? String(explicit)
-    : (JSON.stringify(value) ?? String(value));
 }
 
 function record(value: unknown): Record<string, unknown> | null {

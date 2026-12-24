@@ -1,5 +1,8 @@
 import {
   ErrorCode,
+  liveReminder,
+  TimeExtensions,
+  type TimeExtension,
   YuketangError,
   type AnswerInput,
   type AnswerValue,
@@ -134,7 +137,7 @@ export class ActiveLessonService {
     }
     const knownEnvironment = this.#environments.get(lessonId);
     const connectedEnvironment = knownEnvironment ?? environment;
-    this.repository.upsertLesson({
+    const session = this.repository.upsertLesson({
       id: remote.id,
       title: remote.title,
       status: remote.status,
@@ -162,6 +165,7 @@ export class ActiveLessonService {
     const previousLessonId = this.#connectedLessons.get(connectedEnvironment);
     if (previousLessonId && previousLessonId !== lessonId) {
       this.client.closeLesson(previousLessonId);
+      this.repository.getSession(previousLessonId)?.display.clear();
       await this.storage.appendLog({
         level: 'info',
         scope: 'lesson',
@@ -173,6 +177,8 @@ export class ActiveLessonService {
         },
       });
     }
+    if (remote.presentationId && previousLessonId !== lessonId)
+      session.display.presentationId = remote.presentationId;
     this.client.connectLesson(
       connectedEnvironment,
       lessonId,
@@ -314,9 +320,9 @@ export class ActiveLessonService {
           ? 1
           : this.#simulation.currentSlide + 1;
       await this.handleMessage(simulationLessonId, {
-        op: 'presentationdisplay',
+        op: 'showpresentation',
         presentation: 'simulation-presentation',
-        slide: nextSlide,
+        slideindex: nextSlide,
       });
       this.#simulation = {
         ...this.#simulation,
@@ -412,7 +418,15 @@ export class ActiveLessonService {
     const message = record(value);
     const session = this.repository.getSession(lessonId);
     if (!message || !session) return;
+    const source = stringId(
+      message.lessonid ?? message.lessonId ?? message.lesson_id,
+    );
+    if (source !== null && source !== lessonId) return;
     const machine = new LessonStateMachine(session, this.clock);
+    if (message.op === 'collectiondisconnected') {
+      session.display.clear();
+      return;
+    }
     if (message.op === 'collectionerror') {
       await this.storage.appendLog({
         level: 'error',
@@ -435,6 +449,33 @@ export class ActiveLessonService {
     }
     const event = getRealtimeEvent(message);
     if (!event) return;
+    if (event.kind === 'display') {
+      const deckId = event.presentationId ?? session.display.presentationId;
+      const deck = deckId ? session.presentations.get(deckId) : undefined;
+      if (session.lesson.status === 'active')
+        session.display.apply(event, deck?.slides.length);
+      return;
+    }
+    if (
+      event.kind === 'random-pick' ||
+      event.kind === 'classroom-notification'
+    ) {
+      const environment = this.#environments.get(lessonId);
+      if (!environment || session.lesson.status !== 'active') return;
+      const notice = liveReminder(
+        event,
+        lessonId,
+        this.client.sessions.userId(environment),
+      );
+      if (notice)
+        this.emitNotice({ ...notice, lessonId, occurredAt: this.clock.now() });
+      return;
+    }
+    if (event.kind === 'extendtime') {
+      if (session.lesson.status === 'active')
+        this.extendDeadline(machine, lessonId, event);
+      return;
+    }
     if (event.kind === 'lessonfinished') {
       this.#pendingUnlocks.delete(lessonId);
       this.#pendingPublishes.delete(lessonId);
@@ -535,6 +576,58 @@ export class ActiveLessonService {
     await this.replayPendingUnlocks(lessonId);
     this.onPresentation(presentation);
     await this.replayPendingPublishes(lessonId);
+  }
+
+  private extendDeadline(
+    machine: LessonStateMachine,
+    lessonId: string,
+    event: TimeExtension,
+  ): void {
+    const session = machine.session;
+    const now = this.clock.now();
+    const pending = this.#pendingUnlocks.get(lessonId);
+    let id = event.problemId;
+    if (!id) {
+      // Older servers may omit the question id. Never guess between open questions.
+      const candidates = [...session.problemStates.values()].filter(
+        (state) =>
+          state.status === 'available' &&
+          state.deadlineAt !== null &&
+          state.deadlineAt > now,
+      );
+      if (pending?.size || candidates.length !== 1) return;
+      id = candidates[0]!.problemId;
+    }
+    const waiting = pending?.get(id);
+    const state = session.problemStates.get(id);
+    const extensions = session.extensions.get(id) ?? new TimeExtensions();
+    if (waiting) {
+      const start = normalizeTimestamp(waiting.dt ?? waiting.unlockedAt);
+      const limit = numberValue(waiting.limit);
+      if (start === null || !limit || limit <= 0) return;
+      waiting.limit =
+        (extensions.extend(event, start, start + limit * 1000, now) - start) /
+        1000;
+    } else {
+      if (!state || state.unlockedAt === null || state.deadlineAt === null)
+        return;
+      const deadlineAt = extensions.extend(
+        event,
+        state.unlockedAt,
+        state.deadlineAt,
+        now,
+      );
+      if (deadlineAt === state.deadlineAt) return;
+      session.unlockProblem(
+        id,
+        state.presentationId,
+        state.slideId,
+        state.unlockedAt,
+        deadlineAt,
+        now,
+      );
+    }
+    session.extensions.set(id, extensions);
   }
 
   private async applyUnlock(
@@ -718,6 +811,14 @@ export class ActiveLessonService {
       this.#pendingUnlocks.set(lessonId, pending);
     }
     const firstObservation = !pending.has(problemId);
+    const previous = pending.get(problemId);
+    if (
+      previous &&
+      previous.dt != null &&
+      previous.dt === unlocked.dt &&
+      Number(previous.limit) >= Number(unlocked.limit)
+    )
+      return false;
     pending.set(problemId, { ...unlocked });
     return firstObservation;
   }

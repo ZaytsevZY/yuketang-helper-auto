@@ -8,6 +8,7 @@ export const repo = {
   problemStatus: new Map(), // problemId -> {presentationId, slideId, startTime, endTime, done, autoAnswerTime, answering}
   encounteredProblems: [],  // [{problemId, ...ref}]
 
+  teacherDisplays: new Map(), // lessonId -> TeacherDisplay
   currentPresentationId: null,
   currentSlideId: null,
   currentLessonId: null,

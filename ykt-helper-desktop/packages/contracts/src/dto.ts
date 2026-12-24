@@ -50,6 +50,8 @@ export interface Slide {
 }
 
 export interface Presentation {
+  /** One-based, only present while the teacher is showing a known page. */
+  teacherPage?: number;
   id: string;
   lessonId: string;
   title: string;

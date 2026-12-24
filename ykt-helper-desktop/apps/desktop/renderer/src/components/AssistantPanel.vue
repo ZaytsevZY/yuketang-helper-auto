@@ -60,6 +60,7 @@ interface SettingsDraft {
   notifyAssessmentPublishes: boolean;
   notifyCoursewarePublishes: boolean;
   notifyOtherPublishes: boolean;
+  notifyRandomPick: boolean;
   notifyLessonFinished: boolean;
   notifyAutoAnswerScheduled: boolean;
   notifyAutoAnswerStarted: boolean;
@@ -395,6 +396,15 @@ const displayedQuestion = computed(() => {
   };
 });
 
+const teacherPresentation = computed(() =>
+  presentations.value.find((deck) => deck.teacherPage),
+);
+const secondsRemaining = computed(() => {
+  const problem = selectedProblem.value;
+  if (problem?.status !== 'available' || problem.deadlineAt === null)
+    return null;
+  return Math.max(0, Math.ceil((problem.deadlineAt - collectionNow.value) / 1000));
+});
 const selectedPresentation = computed(() =>
   presentations.value.find(
     (presentation) => presentation.id === selectedPresentationId.value,
@@ -1787,6 +1797,7 @@ async function saveSettings(): Promise<void> {
       notifyAssessmentPublishes: draft.notifyAssessmentPublishes,
       notifyCoursewarePublishes: draft.notifyCoursewarePublishes,
       notifyOtherPublishes: draft.notifyOtherPublishes,
+      notifyRandomPick: draft.notifyRandomPick,
       notifyLessonFinished: draft.notifyLessonFinished,
       notifyAutoAnswerScheduled: draft.notifyAutoAnswerScheduled,
       notifyAutoAnswerStarted: draft.notifyAutoAnswerStarted,
@@ -1841,6 +1852,7 @@ function applySettings(value: AppSettings): void {
     notifyAssessmentPublishes: value.notifyAssessmentPublishes,
     notifyCoursewarePublishes: value.notifyCoursewarePublishes,
     notifyOtherPublishes: value.notifyOtherPublishes,
+    notifyRandomPick: value.notifyRandomPick,
     notifyLessonFinished: value.notifyLessonFinished,
     notifyAutoAnswerScheduled: value.notifyAutoAnswerScheduled,
     notifyAutoAnswerStarted: value.notifyAutoAnswerStarted,
@@ -2152,6 +2164,8 @@ function noticeEnabled(kind: ClassroomNoticeKind): boolean {
     'assessment-publish': currentSettings.notifyAssessmentPublishes,
     'courseware-publish': currentSettings.notifyCoursewarePublishes,
     'other-publish': currentSettings.notifyOtherPublishes,
+    'classroom-notification': currentSettings.notifyOtherPublishes,
+    'random-pick': currentSettings.notifyRandomPick,
     'lesson-finished': currentSettings.notifyLessonFinished,
     'auto-answer-scheduled': currentSettings.notifyAutoAnswerScheduled,
     'auto-answer-started': currentSettings.notifyAutoAnswerStarted,
@@ -2703,6 +2717,9 @@ function clamp(value: number, min: number, max: number): number {
                 <span :class="`status-${selectedProblem.status}`">
                   {{ problemStatus(selectedProblem.status) }}
                 </span>
+                <span v-if="secondsRemaining !== null">
+                  剩余 {{ secondsRemaining }} 秒
+                </span>
                 <span>ID {{ selectedProblem.id }}</span>
               </div>
               <small>题目来源：{{ displayedQuestion.source }}</small>
@@ -3211,6 +3228,10 @@ function clamp(value: number, min: number, max: number): number {
             </select>
           </label>
 
+          <p v-if="teacherPresentation" class="inline-success">
+            老师正在展示《{{ teacherPresentation.title || teacherPresentation.id }}》第
+            {{ teacherPresentation.teacherPage }} 页
+          </p>
           <template v-if="selectedPresentation">
             <div class="slide-stage">
               <img
@@ -3885,7 +3906,11 @@ function clamp(value: number, min: number, max: number): number {
                     v-model="settingsDraft.notifyOtherPublishes"
                     type="checkbox"
                   />
-                  <span>其他发布</span>
+                  <span>其他发布和课堂通知</span>
+                </label>
+                <label>
+                  <input v-model="settingsDraft.notifyRandomPick" type="checkbox" />
+                  <span>随机点到我</span>
                 </label>
                 <label>
                   <input

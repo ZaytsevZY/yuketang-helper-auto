@@ -1,4 +1,5 @@
 // src/state/actions.js
+import { liveReminder, TeacherDisplay } from '../core/live-classroom.js';
 import { PROBLEM_TYPE_MAP } from '../core/types.js';
 import { randInt, gm } from '../core/env.js'
 import { repo } from './repo.js';
@@ -12,7 +13,7 @@ import { getOnLesson, checkinClass } from '../net/xhr-interceptor.js';
 import { connectOrAttachLessonWS } from '../net/ws-interceptor.js';
 import { createEventReminder, createPublishReminder } from './publish-reminder.js';
 import { screenWakeLock } from '../core/screen-wake-lock.js';
-import { deadlineFromLimit, isDeadlineReached } from './problem-timing.js';
+import { deadlineFromLimit, extendProblemTime, isDeadlineReached } from './problem-timing.js';
 import { isReminderEnabled } from '../core/reminder-preferences.js';
 
 let _autoLoopStarted = false;
@@ -22,6 +23,10 @@ let _autoOnLessonClickInProgress = false;
 let _routerHooked = false;
 const publishReminder = createPublishReminder({
   notify: event => ui.notifyPublish(event),
+});
+const liveEventReminder = createEventReminder({
+  notify: event => ui.notifyClassroomEvent(event),
+  isEnabled: (event, config) => isReminderEnabled(event.kind, config),
 });
 const problemStartReminder = createEventReminder({
   notify: event => ui.notifyClassroomEvent(event),
@@ -256,6 +261,26 @@ export function startAutoAnswerLoop() {
 }
 
 export const actions = {
+  clearTeacherPage(lessonId) {
+    if (repo.teacherDisplays.delete(lessonId) && lessonId === repo.currentLessonId) ui.updateTeacherPage();
+  },
+
+  onLiveEvent(event, lessonId, userId, { notificationOnly = false } = {}) {
+    if (event.kind === 'random-pick' || event.kind === 'classroom-notification') {
+      return liveEventReminder.handle(liveReminder(event, lessonId, userId), ui.config);
+    }
+    if (notificationOnly) return;
+    if (event.kind === 'display') {
+      const display = repo.teacherDisplays.get(lessonId) ?? new TeacherDisplay();
+      const deck = repo.presentations.get(event.presentationId ?? display.presentationId);
+      display.apply(event, deck?.slides?.length);
+      repo.teacherDisplays.set(lessonId, display);
+      if (lessonId === repo.currentLessonId) ui.updateTeacherPage();
+    } else if (event.kind === 'extendtime' && extendProblemTime(repo.problemStatus, lessonId, event)) {
+      ui.updateActiveProblems();
+    }
+  },
+
   onFetchTimeline(timeline, options = {}) {
     for (const piece of Array.isArray(timeline) ? timeline : []) {
       if (piece?.type === 'problem') this.onUnlockProblem(piece, options);
@@ -275,7 +300,7 @@ export const actions = {
     ui.updatePresentationList();
   },
 
-  onUnlockProblem(data, { notificationOnly = false } = {}) {
+  onUnlockProblem(data, { notificationOnly = false, lessonId = repo.currentLessonId } = {}) {
     const payload = data && typeof data === 'object' ? data : {};
     const problemId = firstValue(
       payload.prob,
@@ -299,7 +324,10 @@ export const actions = {
     console.log('[雨课堂助手][DBG][onUnlockProblem] 幻灯片ID:', slideId);
     console.log('[雨课堂助手][DBG][onUnlockProblem] 课件ID:', payload.pres);
 
+    const previous = repo.problemStatus.get(problemId);
+    if (previous && previous.lessonId === lessonId && payload.dt != null && Number(previous.startTime) >= Number(payload.dt)) return;
     const status = {
+      lessonId,
       presentationId: payload.pres,
       slideId,
       startTime: payload.dt,
@@ -339,10 +367,11 @@ export const actions = {
     return notified;
   },
 
-  onLessonFinished() {
+  onLessonFinished({ lessonId = repo.currentLessonId } = {}) {
+    this.clearTeacherPage(lessonId);
     return ui.notifyClassroomEvent({
       kind: 'lesson-finished',
-      dedupeKey: `lesson-finished:${repo.currentLessonId || Date.now()}`,
+      dedupeKey: `lesson-finished:${lessonId || Date.now()}`,
       title: '下课提示',
       detail: '当前课程已结束。',
     });
@@ -351,6 +380,8 @@ export const actions = {
   onAnswerProblem(problemId, result) {
     const p = repo.problems.get(problemId);
     if (p) {
+      const status = repo.problemStatus.get(problemId);
+      if (status) status.done = true;
       p.result = result;
       const i = repo.encounteredProblems.findIndex(e => e.problemId === problemId);
       if (i !== -1) repo.encounteredProblems[i].result = result;

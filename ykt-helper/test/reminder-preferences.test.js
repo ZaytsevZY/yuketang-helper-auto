@@ -8,6 +8,8 @@ const EVENT_SWITCHES = [
   ['assessment-publish', 'notifyAssessmentPublishes'],
   ['courseware-publish', 'notifyCoursewarePublishes'],
   ['other-publish', 'notifyOtherPublishes'],
+  ['random-pick', 'notifyRandomPick'],
+  ['classroom-notification', 'notifyOtherPublishes'],
   ['lesson-finished', 'notifyLessonFinished'],
   ['auto-answer-scheduled', 'notifyAutoAnswerScheduled'],
   ['auto-answer-started', 'notifyAutoAnswerStarted'],

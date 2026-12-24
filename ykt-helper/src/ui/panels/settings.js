@@ -112,6 +112,7 @@ export function mountSettingsPanel() {
     notifyAssessmentPublishes: $notifyAssessment,
     notifyCoursewarePublishes: $notifyCourseware,
     notifyOtherPublishes: $notifyOther,
+    notifyRandomPick: root.querySelector('#ykt-input-notify-random-pick'),
     notifyLessonFinished: $notifyLessonFinished,
     notifyAutoAnswerScheduled: $notifyAutoAnswerScheduled,
     notifyAutoAnswerStarted: $notifyAutoAnswerStarted,

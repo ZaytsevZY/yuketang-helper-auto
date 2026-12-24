@@ -1,10 +1,15 @@
-import type { AnswerValue, ClassroomNotice } from '@ykt/contracts';
+import {
+  parseLiveClassroomEvent,
+  type LiveClassroomEvent,
+  type AnswerValue,
+  type ClassroomNotice,
+} from '@ykt/contracts';
 
 type RealtimeEvent =
   | { kind: 'timeline'; timeline: unknown }
   | { kind: 'unlockproblem'; problem: Record<string, unknown> }
   | { kind: 'answered'; problemId: string; answer: AnswerValue }
-  | { kind: 'lessonfinished' }
+  | LiveClassroomEvent
   | {
       kind: 'publish';
       notice: Omit<ClassroomNotice, 'lessonId' | 'occurredAt'>;
@@ -43,6 +48,8 @@ export function getRealtimeEvent(
   message: Record<string, unknown>,
 ): RealtimeEvent {
   const op = normalizeOp(message);
+  const live = parseLiveClassroomEvent(op, message);
+  if (live) return live;
   if (op === 'fetchtimeline') {
     return { kind: 'timeline', timeline: message.timeline };
   }
@@ -71,7 +78,6 @@ export function getRealtimeEvent(
     const answer = answerValue(message.answer ?? message.result);
     return problemId && answer ? { kind: 'answered', problemId, answer } : null;
   }
-  if (op === 'lessonfinished') return { kind: 'lessonfinished' };
 
   const category = publishCategory(op);
   if (!category) return null;

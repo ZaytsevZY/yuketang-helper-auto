@@ -1,3 +1,4 @@
+import { isDuplicateMessage } from './message-dedup.js';
 import type { BrowserEnvironment } from '@ykt/contracts';
 
 import type { NetworkRecorder } from '../recorder.js';
@@ -25,6 +26,7 @@ interface ConnectionState {
   lessonToken: string;
   userId: string | null;
   onMessage: (message: unknown) => void;
+  onDisconnect?: () => void;
   seen: Set<string>;
   socket: LessonSocket | null;
   reconnectTimer: unknown;
@@ -55,6 +57,7 @@ export class LessonWebSocketManager {
     lessonToken: string;
     userId: string | null;
     onMessage: (message: unknown) => void;
+    onDisconnect?: () => void;
   }): void {
     const existing = this.#connections.get(input.lessonId);
     if (existing) {
@@ -62,6 +65,8 @@ export class LessonWebSocketManager {
       existing.lessonToken = input.lessonToken;
       existing.userId = input.userId;
       existing.onMessage = input.onMessage;
+      if (input.onDisconnect) existing.onDisconnect = input.onDisconnect;
+      else delete existing.onDisconnect;
       existing.stopped = false;
       if (!existing.socket && existing.reconnectTimer === null) {
         this.open(existing);
@@ -147,9 +152,7 @@ export class LessonWebSocketManager {
         error: null,
       });
       const message = parseMessage(event.data);
-      const key = eventKey(message);
-      if (state.seen.has(key)) return;
-      state.seen.add(key);
+      if (isDuplicateMessage(state.seen, message)) return;
       state.onMessage(message);
     };
     socket.onerror = () => {
@@ -176,6 +179,7 @@ export class LessonWebSocketManager {
         error: null,
       });
       if (!state.stopped) {
+        state.onDisconnect?.();
         state.reconnectTimer = this.scheduler.setTimeout(
           () => this.open(state),
           this.reconnectDelayMs,
@@ -192,15 +196,4 @@ function parseMessage(value: unknown): unknown {
   } catch {
     return value;
   }
-}
-
-function eventKey(value: unknown): string {
-  if (typeof value === 'object' && value !== null) {
-    const event = value as Record<string, unknown>;
-    const explicit = event.eventId ?? event.messageId ?? event.id;
-    if (typeof explicit === 'string' || typeof explicit === 'number') {
-      return String(explicit);
-    }
-  }
-  return JSON.stringify(value) ?? String(value);
 }
