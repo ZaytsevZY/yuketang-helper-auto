@@ -1,5 +1,6 @@
 import {
   BrowserTargets,
+  environmentForHostname,
   type BrowserEnvironment,
   type BrowserTarget,
 } from '@ykt/contracts';
@@ -38,10 +39,7 @@ export function environmentForUrl(
   value: string,
 ): BrowserEnvironment | undefined {
   try {
-    const hostname = new URL(value).hostname;
-    return BrowserTargets.find(
-      (target) => new URL(target.startUrl).hostname === hostname,
-    )?.id;
+    return environmentForHostname(new URL(value).hostname);
   } catch {
     return undefined;
   }

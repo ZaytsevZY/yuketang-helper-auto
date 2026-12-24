@@ -58,7 +58,7 @@ export interface YuketangFacade {
   getUser(environment: BrowserEnvironment): Promise<UserProfile | null>;
   refreshUser(environment: BrowserEnvironment): Promise<UserProfile>;
   listLogs(limit?: number): Promise<readonly AppLogEntry[]>;
-  listLessons(): Promise<readonly Lesson[]>;
+  listLessons(environment?: BrowserEnvironment): Promise<readonly Lesson[]>;
   /** Reuse this app session's collection unless an explicit refresh is requested. */
   listAssignments(
     environment: BrowserEnvironment,

@@ -1,5 +1,6 @@
 import {
-  BrowserEnvironment,
+  BrowserTargets,
+  type BrowserEnvironment,
   ProblemType,
   type AnswerValue,
   type Presentation,
@@ -15,23 +16,17 @@ import type {
 } from './types.js';
 import { parseProblemOptions } from './problem-options.js';
 
-const ADAPTERS = {
-  [BrowserEnvironment.Standard]: createAdapter(
-    BrowserEnvironment.Standard,
-    'https://www.yuketang.cn',
-  ),
-  [BrowserEnvironment.Pro]: createAdapter(
-    BrowserEnvironment.Pro,
-    'https://pro.yuketang.cn',
-  ),
-  [BrowserEnvironment.Changjiang]: createAdapter(
-    BrowserEnvironment.Changjiang,
-    'https://changjiang.yuketang.cn',
-  ),
-} as const;
+const ADAPTERS = new Map(
+  BrowserTargets.map(({ id, startUrl }) => [
+    id,
+    createAdapter(id, new URL(startUrl).origin),
+  ]),
+);
 
 export function hostAdapterFor(environment: BrowserEnvironment): HostAdapter {
-  return ADAPTERS[environment];
+  const adapter = ADAPTERS.get(environment);
+  if (!adapter) throw new Error(`Unknown browser environment: ${environment}`);
+  return adapter;
 }
 
 function createAdapter(

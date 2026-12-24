@@ -3,6 +3,7 @@ export const BrowserEnvironment = {
   Standard: 'standard',
   Pro: 'pro',
   Changjiang: 'changjiang',
+  Huanghe: 'huanghe',
 } as const;
 
 export type BrowserEnvironment =
@@ -30,7 +31,22 @@ export const BrowserTargets: readonly BrowserTarget[] = [
     label: '长江雨课堂',
     startUrl: 'https://changjiang.yuketang.cn/web',
   },
+  {
+    id: BrowserEnvironment.Huanghe,
+    label: '黄河雨课堂',
+    startUrl: 'https://huanghe.yuketang.cn/web',
+  },
 ];
+
+const environmentsByHost = new Map(
+  BrowserTargets.map(({ id, startUrl }) => [new URL(startUrl).hostname, id]),
+);
+
+export function environmentForHostname(
+  hostname: string,
+): BrowserEnvironment | undefined {
+  return environmentsByHost.get(hostname.toLowerCase());
+}
 
 export interface BrowserTabState {
   id: string;

@@ -203,9 +203,35 @@ describe('desktop-attached CLI', () => {
           status: 'active',
           environment: 'pro',
         },
+        {
+          id: 'huanghe-lesson',
+          title: 'huanghe',
+          status: 'active',
+          environment: 'huanghe',
+        },
       ],
       errors: [{ environment: 'changjiang', message: 'not logged in' }],
     });
+  });
+
+  it('filters cached lessons by server without refreshing the browser', async () => {
+    const listLessons = vi.fn(async () => [
+      { id: '7', title: 'cached', status: 'active' },
+    ]);
+    const handler = createDesktopCliHandler({
+      facade: { listLessons } as unknown as YuketangFacade,
+      openLesson: vi.fn(),
+      prepareImage: vi.fn(),
+    });
+    await expect(
+      handler(CliRpcMethod.LessonList, { environment: 'huanghe' }),
+    ).resolves.toEqual({
+      lessons: [
+        { id: '7', title: 'cached', status: 'active', environment: 'huanghe' },
+      ],
+      errors: [],
+    });
+    expect(listLessons).toHaveBeenCalledExactlyOnceWith('huanghe');
   });
 
   it('opens a lesson in the environment resolved by the connector', async () => {

@@ -21,6 +21,7 @@ it.each([
   [BrowserEnvironment.Pro, false],
   [BrowserEnvironment.Changjiang, false],
   [BrowserEnvironment.Changjiang, true],
+  [BrowserEnvironment.Huanghe, false],
 ] as const)(
   'preserves classroom selection in %s with a manual change during connection: %s',
   verifyCollectionProgress,

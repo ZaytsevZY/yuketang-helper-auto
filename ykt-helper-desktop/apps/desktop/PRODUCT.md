@@ -26,7 +26,7 @@ web
 - 诊断内容仅在诊断页出现，作业和课程页面保持各自的任务范围。
 - 网络诊断拥有独立面板，用于观察、筛选、脱敏和导出 HTTP、WebSocket 与领域事件，不占用固定底部区域。
 - 面板可拖动、缩放、展开/还原、复位与自动排列；Esc 只收起当前面板，另有“收起全部”和主壳找回入口。
-- 用户可能在 standard、pro 和 changjiang 三种雨课堂环境间切换。
+- 用户可能在 standard、pro、changjiang 和 huanghe 四种雨课堂环境间切换。
 
 ## Capabilities and Constraints
 

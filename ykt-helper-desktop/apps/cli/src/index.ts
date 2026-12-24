@@ -2,6 +2,7 @@
 import process from 'node:process';
 
 import {
+  BrowserTargets,
   CliRpcMethod,
   isBrowserEnvironment,
   type BrowserEnvironment,
@@ -17,12 +18,13 @@ interface ParsedArgs {
   readonly options: ReadonlyMap<string, string | true>;
 }
 
+const environments = BrowserTargets.map(({ id }) => id).join('|');
 const usage = `Usage:
   ykt status
   ykt settings get
   ykt settings update --from -
   ykt settings reset
-  ykt user get --environment <standard|pro|changjiang> [--refresh]
+  ykt user get --environment <${environments}> [--refresh]
   ykt assignment list [--environment pro] [--refresh]
   ykt assignment detail <id> [--environment pro] [--refresh]
   ykt assignment question <id> --index <number> [--refresh]
@@ -31,8 +33,8 @@ const usage = `Usage:
   ykt homework|exam detail|question|answer <id> [--index <number>] [--refresh]
   Assignment commands: [--headless --session-file <path|->] [--cache-dir <path>]
   Assignment list filters: [--kind <homework|exam>] [--search <text>] [--status <status>] [--graded]
-  ykt lesson list [--environment <standard|pro|changjiang|all>] [--refresh]
-  ykt lesson connect <lesson-id> --environment <standard|pro|changjiang>
+  ykt lesson list [--environment <${environments}|all>] [--refresh]
+  ykt lesson connect <lesson-id> --environment <${environments}>
   ykt presentation list --lesson <lesson-id>
   ykt presentation export <presentation-id> --lesson <lesson-id> --out <path.pdf>
   ykt slide get <slide-id> --lesson <lesson-id> [--presentation <id>]
@@ -55,7 +57,7 @@ const usage = `Usage:
   ykt simulate state
   ykt source open <renderer|ipc|backend|routing|storage>
   ykt browser state
-  ykt browser environment <standard|pro|changjiang>
+  ykt browser environment <${environments}>
   ykt browser open <url>
   ykt browser back | forward | reload | home
   ykt browser tab-new
@@ -390,7 +392,7 @@ async function executeBrowser(
     case 'environment': {
       const value = requiredPositional(
         id,
-        '环境名称（standard|pro|changjiang）',
+        `环境名称（${environments}）`,
       );
       if (!isBrowserEnvironment(value)) {
         throw new CliUsageError(`不支持的雨课堂环境：${value}`);

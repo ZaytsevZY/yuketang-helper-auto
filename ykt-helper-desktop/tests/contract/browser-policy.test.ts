@@ -1,4 +1,4 @@
-import { BrowserEnvironment } from '@ykt/contracts';
+import { BrowserEnvironment, parseLessonPage } from '@ykt/contracts';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -14,6 +14,7 @@ describe('embedded browser policy', () => {
     'https://www.yuketang.cn/web',
     'https://pro.yuketang.cn/web',
     'https://changjiang.yuketang.cn/v2/web/index',
+    'https://huanghe.yuketang.cn/web',
     'https://school.yuketang.cn/',
   ])('allows Yuketang HTTPS navigation: %s', (url) => {
     expect(isAllowedYuketangUrl(url)).toBe(true);
@@ -29,7 +30,30 @@ describe('embedded browser policy', () => {
     expect(isAllowedYuketangUrl(url)).toBe(false);
   });
 
-  it('maps the three environment entry points', () => {
+  it('recognizes Huanghe classroom and archived report URLs only on its exact host', () => {
+    const host = 'https://huanghe.yuketang.cn';
+    expect(targetForEnvironment(BrowserEnvironment.Huanghe)).toMatchObject({
+      label: '黄河雨课堂',
+      startUrl: host + '/web',
+    });
+    expect(environmentForUrl(host + '/v2/web/index')).toBe('huanghe');
+    expect(
+      environmentForUrl('https://huanghe.yuketang.cn.example.org/web'),
+    ).toBeUndefined();
+    for (const [path, archived] of [
+      ['/lesson/fullscreen/v3/123/ppt/4', false],
+      ['/v2/web/student-lesson-report/5/123', true],
+      ['/m/v2/lesson/student/123/overview', true],
+    ] as const) {
+      expect(parseLessonPage(host + path)).toEqual({
+        environment: 'huanghe',
+        lessonId: '123',
+        archived,
+      });
+    }
+  });
+
+  it('maps the existing environment entry points', () => {
     expect(targetForEnvironment(BrowserEnvironment.Changjiang).startUrl).toBe(
       'https://changjiang.yuketang.cn/web',
     );

@@ -113,6 +113,10 @@ export class ActiveLessonService {
         status: lesson.status,
       });
     }
+    return this.listLessons(environment);
+  }
+
+  listLessons(environment: BrowserEnvironment): readonly Lesson[] {
     return this.repository
       .listLessons()
       .filter(

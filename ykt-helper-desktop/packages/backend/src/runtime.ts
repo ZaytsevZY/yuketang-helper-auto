@@ -520,7 +520,10 @@ class BaselineFacade implements YuketangFacade {
     }
   }
 
-  async listLessons(): Promise<readonly Lesson[]> {
+  async listLessons(
+    environment?: BrowserEnvironment,
+  ): Promise<readonly Lesson[]> {
+    if (environment) return this.activeLessons?.listLessons(environment) ?? [];
     return this.lessons
       .listLessons()
       .filter((lesson) => !isClassroomSimulationLesson(lesson.id));

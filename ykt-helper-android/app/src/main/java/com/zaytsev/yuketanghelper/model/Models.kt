@@ -3,7 +3,8 @@ package com.zaytsev.yuketanghelper.model
 enum class Environment(val label: String, val origin: String) {
     STANDARD("雨课堂", "https://www.yuketang.cn"),
     PRO("荷塘雨课堂", "https://pro.yuketang.cn"),
-    CHANGJIANG("长江雨课堂", "https://changjiang.yuketang.cn");
+    CHANGJIANG("长江雨课堂", "https://changjiang.yuketang.cn"),
+    HUANGHE("黄河雨课堂", "https://huanghe.yuketang.cn");
 
     val startUrl: String get() = "$origin/web"
     val webSocketUrl: String get() = origin.replace("https:", "wss:") + "/wsapp/"

@@ -875,7 +875,7 @@ async function loadWorkspace(): Promise<void> {
     window.yuketang.getSettings(),
     window.yuketang.listAiProfiles(),
     window.yuketang.getUser(environment),
-    window.yuketang.listLessons(),
+    window.yuketang.listLessons(environment),
     window.yuketang.getNetworkSnapshot(),
   ]);
   if (props.environment !== environment) return;
@@ -2246,15 +2246,15 @@ async function automationTick(): Promise<void> {
     const now = Date.now();
     if (currentSettings.autoJoinEnabled && now - lastAutoJoinAt >= 5000) {
       lastAutoJoinAt = now;
-      const refreshedLessons = await window.yuketang.refreshLessons(
-        props.environment,
-      );
-      lessons.value = await window.yuketang.listLessons();
+      const environment = props.environment;
+      const refreshedLessons = await window.yuketang.refreshLessons(environment);
+      if (props.environment !== environment) return;
+      lessons.value = refreshedLessons;
       const enteredLessonIds = await enterActiveLessons(
         refreshedLessons,
         connectedLessonIds,
         (lessonId) =>
-          window.yuketang.connectLesson(props.environment, lessonId),
+          window.yuketang.connectLesson(environment, lessonId),
       );
       if (!selectedLessonId.value && enteredLessonIds[0]) {
         selectedLessonId.value = enteredLessonIds[0];

@@ -21,6 +21,7 @@ import {
 import { createBackendRuntime, type BackendRuntime } from '@ykt/backend';
 import {
   BrowserEnvironment,
+  BrowserTargets,
   IpcChannel,
   isBrowserEnvironment,
   isCourseProgressRangeMonths,
@@ -416,9 +417,11 @@ function registerIpc(): void {
       );
     },
   );
-  ipcMain.handle(IpcChannel.ListLessons, async (event) => {
+  ipcMain.handle(IpcChannel.ListLessons, async (event, environment?: unknown) => {
     assertTrustedIpc(event.sender, event.senderFrame?.url ?? '');
-    return getRuntime().facade.listLessons();
+    if (environment !== undefined && !isBrowserEnvironment(environment))
+      throw new Error('Invalid browser environment.');
+    return getRuntime().facade.listLessons(environment);
   });
   ipcMain.handle(
     IpcChannel.ConnectLesson,
@@ -1235,10 +1238,9 @@ async function createWindow(): Promise<void> {
     ? settings.browserEnvironment
     : undefined;
   if (!initialEnvironment) {
-    const users = await Promise.all([
-      dataStore.getUser(BrowserEnvironment.Standard),
-      dataStore.getUser(BrowserEnvironment.Pro),
-    ]);
+    const users = await Promise.all(
+      BrowserTargets.map(({ id }) => dataStore.getUser(id)),
+    );
     const recentUser = users
       .filter((user) => user !== null)
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];

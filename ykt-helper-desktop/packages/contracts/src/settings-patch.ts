@@ -1,5 +1,5 @@
 import { ErrorCode, YuketangError } from './errors.js';
-import type { BrowserEnvironment } from './browser.js';
+import { BrowserTargets, isBrowserEnvironment } from './browser.js';
 import type { AppSettings } from './storage.js';
 
 /**
@@ -50,12 +50,6 @@ const STRING_KEYS = ['customNotifyAudioSrc', 'customNotifyAudioName'] as const;
 
 const RESERVED_KEYS = new Set(['activeAiProfileId', 'aiProfiles']);
 
-const ENVIRONMENTS = new Set<BrowserEnvironment>([
-  'standard',
-  'pro',
-  'changjiang',
-]);
-
 function invalid(message: string): never {
   throw new YuketangError({ code: ErrorCode.InvalidArgument, message });
 }
@@ -103,9 +97,9 @@ export function assertSettingsPatch(
       continue;
     }
     if (key === 'browserEnvironment') {
-      if (value !== null && !ENVIRONMENTS.has(value as BrowserEnvironment)) {
+      if (value !== null && !isBrowserEnvironment(value)) {
         invalid(
-          '设置项 browserEnvironment 必须是 standard、pro、changjiang 或 null。',
+          `设置项 browserEnvironment 必须是 ${BrowserTargets.map(({ id }) => id).join('、')} 或 null。`,
         );
       }
       continue;

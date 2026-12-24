@@ -35,7 +35,7 @@ export default {
     {
       name: 'shared-classroom-protocol',
       transform(source, id) {
-        if (id.endsWith('/contracts/src/live-classroom.ts')) {
+        if (id.endsWith('/contracts/src/live-classroom.ts') || id.endsWith('/contracts/src/browser.ts')) {
           const { outputText } = ts.transpileModule(source, {
             compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
           });

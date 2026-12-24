@@ -57,7 +57,7 @@ node node_modules/electron/install.js
 
 课程日志最多 4 路并发，同一课程的分页按顺序读取；后续作业/考试状态最多 4 路并发。进行中的重复请求会合并，登录失效时停止分派新请求并等待已发出的请求结束。每轮实际收集会记录触发方式、耗时、条目数或错误，便于在应用日志中排查。
 
-接口依据 [OneTHU PR #28](https://github.com/smartThise/OneTHU/pull/28)（`b9b82ef`，含 R16b）的雨课堂协议实现，复用 Electron 持久登录会话，不需要复制 Cookie 或另行扫码。当前仅支持 PR 验证过的 `pro.yuketang.cn`；标准版和长江版会提示切换。
+接口依据 [OneTHU PR #28](https://github.com/smartThise/OneTHU/pull/28)（`b9b82ef`，含 R16b）的雨课堂协议实现，复用 Electron 持久登录会话，不需要复制 Cookie 或另行扫码。当前仅支持 PR 验证过的 `pro.yuketang.cn`；其他服务器会提示切换。
 
 - 学习日志 `type=19/20` 分别对应作业与考试，`content.score_d` 按毫秒解释；仅保留截止时间在最近 3 个日历月以内及未来的条目，恰好位于边界的条目保留，无截止时间的条目保留。旧条目在读取作答状态前排除，界面、Desktop CLI 和独立 CLI 的缓存读取也会按当前时间清理。不限制未来 30 天。
 - 逐题读取 `problems[].user.my_answer.content`，仅向界面传递是否作答，不传递题干或答案。区分未作答、部分作答、全部已答和未知；`answer_count` 只有总数时不会推断每题已答，也不会把有作答记录标成最终交卷。
@@ -89,6 +89,8 @@ npm run cli -- settings reset
 # 用户、课堂、课件、题目
 npm run cli -- user get --environment standard --refresh
 npm run cli -- lesson list --environment all --refresh
+npm run cli -- browser environment huanghe
+npm run cli -- lesson list --environment huanghe --refresh
 npm run cli -- lesson connect <lesson-id> --environment standard
 npm run cli -- presentation list --lesson <lesson-id>
 npm run cli -- presentation export <presentation-id> --lesson <lesson-id> --out deck.pdf
@@ -166,7 +168,7 @@ CLI 的 stdout 只输出 JSON；诊断和用法信息写入 stderr。`slide read
 
 ## 桌面网页容器
 
-- 支持雨课堂、荷塘雨课堂和长江雨课堂入口切换。
+- 在顶部选择雨课堂（`standard`）、荷塘（`pro`）、长江（`changjiang`）或黄河（`huanghe`），在对应网页登录。课堂列表按服务器筛选。
 - 登录 Cookie 保存在专用的 `persist:yuketang-browser` Electron session 中。
 - 顶部本地控制栏提供后退、前进、刷新、地址和加载状态。
 - 远程页面不注入 preload，关闭 Node integration，并启用 context isolation 和 sandbox。
@@ -216,7 +218,7 @@ npm run lesson:replay -- tests/fixtures/lesson-unlock.json
 
 ## 浏览器课堂收集与主动操作
 
-M4 为 standard、pro 和 changjiang 分别固定了 host adapter，并实现用户信息、正在上课、答题和补交接口。Cookie 从 Electron 专用 session 读取，Bearer 与 `Set-Auth` 由 `SessionManager` 管理。
+[服务器清单](packages/contracts/src/browser.ts)同时控制桌面端入口、课堂 API 和 WebSocket 地址、CLI 环境选项及浏览器脚本的登录入口。Cookie 从 Electron 专用 session 读取，Bearer 与 `Set-Auth` 由 `SessionManager` 管理。
 
 ## 课堂事件与本地模拟
 

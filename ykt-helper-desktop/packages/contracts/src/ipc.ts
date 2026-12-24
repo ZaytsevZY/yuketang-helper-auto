@@ -149,7 +149,7 @@ export interface DesktopApi {
     environment: BrowserEnvironment,
     inspectCurrentPage?: boolean,
   ): Promise<readonly Lesson[]>;
-  listLessons(): Promise<readonly Lesson[]>;
+  listLessons(environment?: BrowserEnvironment): Promise<readonly Lesson[]>;
   /** Reuse this app session's collection unless an explicit refresh is requested. */
   listAssignments(
     environment: BrowserEnvironment,

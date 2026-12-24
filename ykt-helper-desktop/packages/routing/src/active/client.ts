@@ -322,7 +322,7 @@ export class YuketangActiveClient {
       );
       return;
     }
-    const lessonToken = this.sessions.lessonToken(lessonId);
+    const lessonToken = this.sessions.lessonToken(lessonId, environment);
     if (!lessonToken) throw new Error('Lesson has not been checked in.');
     this.sockets.connect({
       environment,

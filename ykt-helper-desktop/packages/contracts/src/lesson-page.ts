@@ -1,4 +1,4 @@
-import { BrowserTargets, type BrowserEnvironment } from './browser.js';
+import { environmentForHostname, type BrowserEnvironment } from './browser.js';
 
 /** IDs remain strings: classroom lesson IDs exceed Number.MAX_SAFE_INTEGER. */
 export function parseLessonPage(value: string | undefined): {
@@ -10,9 +10,7 @@ export function parseLessonPage(value: string | undefined): {
   try {
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.username || url.password) return null;
-    const environment = BrowserTargets.find(
-      (target) => new URL(target.startUrl).hostname === url.hostname,
-    )?.id;
+    const environment = environmentForHostname(url.hostname);
     if (!environment) return null;
     const report = /^\/v2\/web\/student-lesson-report\/\d+\/(\d+)(?:\/|$)/.exec(
       url.pathname,

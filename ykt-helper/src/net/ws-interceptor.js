@@ -1,4 +1,5 @@
 // src/net/ws-interceptor.js
+import { environmentForHostname } from '../../../ykt-helper-desktop/packages/contracts/src/browser.ts';
 import { gm } from '../core/env.js';
 import { actions } from '../state/actions.js';
 import { repo } from '../state/repo.js';
@@ -6,24 +7,7 @@ import { dispatchRealtimeMessage } from '../core/realtime-dispatch.js';
 
 export function installWSInterceptor({ getRuntimeMode = () => 'desktop' } = {}) {
 
-  // 环境识别（标准/荷塘/长江/未知），主要用于日志和后续按需适配
-  function detectEnvironmentAndAdaptAPI() {
-    const hostname = location.hostname;
-    let envType = 'unknown';
-    if (hostname === 'www.yuketang.cn') {
-      envType = 'standard';
-      console.log('[雨课堂助手][INFO] 检测到标准雨课堂环境');
-    } else if (hostname === 'pro.yuketang.cn') {
-      envType = 'pro';
-      console.log('[雨课堂助手][INFO] 检测到荷塘雨课堂环境');
-    } else if (hostname === 'changjiang.yuketang.cn'){
-      envType = 'changjiang';
-      console.log('[雨课堂助手][INFO] 检测到长江雨课堂环境');
-    } else {
-      console.log('[雨课堂助手][INFO] 未知环境:', hostname);
-    }
-    return envType;
-  }
+  const envType = environmentForHostname(location.hostname) ?? 'unknown';
 
   const displayOwners = new Map();
 
@@ -43,7 +27,6 @@ export function installWSInterceptor({ getRuntimeMode = () => 'desktop' } = {}) 
   }
 
 MyWebSocket.addHandler((ws, url) => {
-    const envType = detectEnvironmentAndAdaptAPI();
     console.log('[雨课堂助手][INFO] 拦截WebSocket通信 - 环境:', envType);
     console.log('[雨课堂助手][INFO] WebSocket连接尝试:', url.href);
 

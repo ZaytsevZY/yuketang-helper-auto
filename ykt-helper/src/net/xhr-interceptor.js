@@ -1,4 +1,5 @@
 // src/net/xhr-interceptor.js
+import { environmentForHostname } from '../../../ykt-helper-desktop/packages/contracts/src/browser.ts';
 import { gm } from '../core/env.js';
 import { actions } from '../state/actions.js';
 
@@ -21,18 +22,11 @@ export function installXHRInterceptor() {
     }
   }
 
-  function detectEnvironmentAndAdaptAPI() {
-    const hostname = location.hostname;
-    if (hostname === 'www.yuketang.cn') { console.log('[雨课堂助手][INFO] 检测到标准雨课堂环境'); return 'standard'; }
-    if (hostname === 'pro.yuketang.cn') { console.log('[雨课堂助手][INFO] 检测到荷塘雨课堂环境'); return 'pro'; }
-    if (hostname === 'changjiang.yuketang.cn') { console.log('[雨课堂助手][INFO] 检测到长江雨课堂环境'); return 'changjiang'; }
-    console.log('[雨课堂助手][ERR] 未知环境:', hostname); return 'unknown';
-  }
+  const envType = environmentForHostname(location.hostname) ?? 'unknown';
 
   MyXHR.addHandler((xhr, method, url) => {
-    const envType = detectEnvironmentAndAdaptAPI();
     const pathname = url.pathname || '';
-    console.log('[雨课堂助手][INFO] XHR请求:', method, pathname, url.search);
+    console.log('[雨课堂助手][INFO] XHR请求:', envType, method, pathname, url.search);
 
     // 课件：精确路径或包含关键字
     if (
@@ -171,22 +165,12 @@ export async function checkinClass(lessonId, opts = {}) {
     'xtbz': 'ykt',
   };
 
-  // 针对不同网关，使用各自的 payload 形态
+  // 仅在当前服务器重试不同网关，避免将课堂信息发往其他服务器。
   const candidates = [
     {
       url: same('/api/v3/lesson/checkin'),
       payload: { lessonId, ...(classroomId ? { classroomId } : {}) }, // v3: 驼峰
       name: 'v3-same',
-    },
-    {
-      url: 'https://pro.yuketang.cn/api/v3/lesson/checkin',
-      payload: { lessonId, ...(classroomId ? { classroomId } : {}) },
-      name: 'v3-pro',
-    },
-    {
-      url: 'https://www.yuketang.cn/api/v3/lesson/checkin',
-      payload: { lessonId, ...(classroomId ? { classroomId } : {}) },
-      name: 'v3-www',
     },
     {
       url: same('/mooc-api/v1/lms/lesson/checkin'),

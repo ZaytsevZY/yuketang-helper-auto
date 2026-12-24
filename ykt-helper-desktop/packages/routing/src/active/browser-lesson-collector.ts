@@ -1,6 +1,7 @@
 import { isDuplicateMessage } from './message-dedup.js';
 import {
   BrowserEnvironment,
+  environmentForHostname,
   type AnswerValue,
   type Presentation,
   type LessonCollectionStatus,
@@ -665,15 +666,6 @@ function isSlideImageResponse(url: URL): boolean {
     url.pathname.includes('/slide/') &&
     /\.(?:avif|gif|jpe?g|png|webp)$/i.test(url.pathname)
   );
-}
-
-function environmentForHostname(hostname: string): BrowserEnvironment | null {
-  if (hostname === 'www.yuketang.cn') return BrowserEnvironment.Standard;
-  if (hostname === 'pro.yuketang.cn') return BrowserEnvironment.Pro;
-  if (hostname === 'changjiang.yuketang.cn') {
-    return BrowserEnvironment.Changjiang;
-  }
-  return null;
 }
 
 function safeUrl(value: string): URL | null {

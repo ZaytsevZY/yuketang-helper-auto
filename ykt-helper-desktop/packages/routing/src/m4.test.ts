@@ -52,6 +52,43 @@ describe('M4 active routing', () => {
     ).toBe(3000);
   });
 
+  it('keeps Huanghe HTTP and WebSocket traffic on its own origin', async () => {
+    const adapter = hostAdapterFor('huanghe');
+    const origin = 'https://huanghe.yuketang.cn';
+    expect(adapter.webSocketUrl).toBe('wss://huanghe.yuketang.cn/wsapp/');
+    for (const url of [
+      adapter.userUrl,
+      adapter.onLessonUrl,
+      adapter.checkinUrl,
+      adapter.presentationUrl('9'),
+      adapter.answerUrl,
+      adapter.retryUrl,
+    ]) {
+      expect(new URL(url).origin).toBe(origin);
+    }
+    const sessions = new SessionManager({
+      load: async (env) => ({
+        cookieHeader: 'session=' + env,
+        bearerToken: env,
+        userId: null,
+      }),
+    });
+    sessions.setLessonToken('changjiang', '7', {
+      lessonToken: 'other',
+      expiresAt: null,
+    });
+    const headers = await sessions.headers('huanghe', '7');
+    expect(headers).toMatchObject({
+      origin,
+      referer: origin + '/',
+      cookie: 'session=huanghe',
+      authorization: 'Bearer huanghe',
+    });
+    expect(headers).not.toHaveProperty('lesson-token');
+    expect(sessions.lessonToken('7', 'huanghe')).toBeNull();
+    expect(sessions.lessonToken('7', 'changjiang')).toBe('other');
+  });
+
   it('treats entries from the on-lesson endpoint as active without a status field', () => {
     expect(
       hostAdapterFor(BrowserEnvironment.Pro).parseLessons({
@@ -121,7 +158,9 @@ describe('M4 active routing', () => {
       'lesson-token': 'lesson-token',
     });
     now = 2000;
-    expect(sessions.lessonToken('lesson-1')).toBeNull();
+    expect(
+      sessions.lessonToken('lesson-1', BrowserEnvironment.Standard),
+    ).toBeNull();
     await sessions.captureResponse(BrowserEnvironment.Standard, {
       status: 401,
       headers: {},

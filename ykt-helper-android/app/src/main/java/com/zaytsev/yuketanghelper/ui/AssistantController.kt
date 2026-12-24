@@ -416,10 +416,11 @@ class AssistantController(
         settingSwitch("上课期间保持屏幕常亮", "keepScreenOn", value.keepScreenOn) { old, checked -> old.copy(keepScreenOn = checked) }
         hint("自动提交仅作用于当前连接课堂中新解锁的题目。关闭后尚未发送的提交会停止，已发出的请求无法撤回。")
         hint("后台上课会显示常驻通知；退出课堂即可停止。系统省电策略或强行结束应用可能中断连接。")
-        hint("退出后将清除雨课堂、荷塘雨课堂、长江雨课堂的登录状态及本地课堂、题目和课件缓存。AI 配置和其他设置保留。")
+        val serverNames = environments.joinToString("、") { it.label }
+        hint("退出后将清除${serverNames}的登录状态及本地课堂、题目和课件缓存。AI 配置和其他设置保留。")
         secondaryButton("退出登录") {
             MaterialAlertDialogBuilder(context).setTitle("退出全部雨课堂账号？")
-                .setMessage("将退出雨课堂、荷塘雨课堂、长江雨课堂，停止当前课堂和自动回答，并清除登录信息、网页及课堂缓存。\n\nAI 配置和其他设置保留，继续使用需重新登录。")
+                .setMessage("将退出${serverNames}，停止当前课堂和自动回答，并清除登录信息、网页及课堂缓存。\n\nAI 配置和其他设置保留，继续使用需重新登录。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("退出登录") { _, _ -> actions.logout() }.showGlass()
         }

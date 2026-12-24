@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
 import {
-  BrowserEnvironment,
+  BrowserTargets,
+  type BrowserEnvironment,
   CliRpcMethod,
   ErrorCode,
   YuketangError,
@@ -362,28 +363,22 @@ async function listLessons(
   input: Record<string, JsonValue>,
 ): Promise<unknown> {
   const facade = context.facade;
-  if (input.refresh !== true) {
-    return {
-      lessons: (await facade.listLessons()).map((lesson) => ({
-        ...lesson,
-        environment: null,
-      })),
-      errors: [],
-    };
-  }
   const environments = environmentList(input.environment);
   const lessons: unknown[] = [];
   const errors: unknown[] = [];
-  const page = context.desktop
-    ? parseLessonPage((await context.desktop.getBrowserState()).url)
-    : null;
+  const page =
+    input.refresh === true && context.desktop
+      ? parseLessonPage((await context.desktop.getBrowserState()).url)
+      : null;
   for (const environment of environments) {
     try {
-      const refreshed =
-        page?.archived && page.environment === environment
-          ? await facade.refreshLessons(environment, page.lessonId)
-          : await facade.refreshLessons(environment);
-      lessons.push(...refreshed.map((lesson) => ({ ...lesson, environment })));
+      const items =
+        input.refresh !== true
+          ? await facade.listLessons(environment)
+          : page?.archived && page.environment === environment
+            ? await facade.refreshLessons(environment, page.lessonId)
+            : await facade.refreshLessons(environment);
+      lessons.push(...items.map((lesson) => ({ ...lesson, environment })));
     } catch (error: unknown) {
       errors.push({
         environment,
@@ -599,11 +594,7 @@ function environmentList(
   value: JsonValue | undefined,
 ): readonly BrowserEnvironment[] {
   if (value === 'all' || value === undefined) {
-    return [
-      BrowserEnvironment.Standard,
-      BrowserEnvironment.Pro,
-      BrowserEnvironment.Changjiang,
-    ];
+    return BrowserTargets.map(({ id }) => id);
   }
   return [environmentValue(value)];
 }

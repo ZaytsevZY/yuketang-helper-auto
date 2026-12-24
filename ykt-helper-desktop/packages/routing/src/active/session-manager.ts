@@ -82,7 +82,7 @@ export class SessionManager {
       headers.authorization = `Bearer ${credentials.bearerToken}`;
     }
     if (lessonId) {
-      const token = this.lessonToken(lessonId);
+      const token = this.lessonToken(lessonId, environment);
       if (token) headers['lesson-token'] = token;
     }
     return headers;
@@ -129,9 +129,12 @@ export class SessionManager {
     this.#lessonTokens.set(lessonId, { ...result, environment });
   }
 
-  lessonToken(lessonId: string): string | null {
+  lessonToken(
+    lessonId: string,
+    environment: BrowserEnvironment,
+  ): string | null {
     const state = this.#lessonTokens.get(lessonId);
-    if (!state) return null;
+    if (!state || state.environment !== environment) return null;
     if (state.expiresAt !== null && state.expiresAt <= this.now()) {
       this.#lessonTokens.delete(lessonId);
       return null;

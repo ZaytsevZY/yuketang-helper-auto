@@ -58,7 +58,7 @@ describe('assertSettingsPatch', () => {
     },
   );
 
-  it.each(['standard', 'pro', 'changjiang', null] as const)(
+  it.each(['standard', 'pro', 'changjiang', 'huanghe', null] as const)(
     'browserEnvironment 接受 %j',
     (value) => {
       expect(() =>

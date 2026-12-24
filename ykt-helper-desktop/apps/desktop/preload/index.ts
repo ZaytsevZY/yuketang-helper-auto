@@ -170,8 +170,8 @@ const api: DesktopApi = Object.freeze({
     ) as Promise<AssignmentDetail>,
   openAssignmentLink: (url: string) =>
     ipcRenderer.invoke(IpcChannel.OpenAssignmentLink, url) as Promise<void>,
-  listLessons: () =>
-    ipcRenderer.invoke(IpcChannel.ListLessons) as Promise<readonly Lesson[]>,
+  listLessons: (environment?: BrowserEnvironment) =>
+    ipcRenderer.invoke(IpcChannel.ListLessons, environment) as Promise<readonly Lesson[]>,
   connectLesson: (environment: BrowserEnvironment, id: string) =>
     ipcRenderer.invoke(
       IpcChannel.ConnectLesson,

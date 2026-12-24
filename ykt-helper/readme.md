@@ -5,8 +5,9 @@
 ## 项目构建
 
 ### 环境要求
-- Node.js
-- npm
+- Node.js 24.x
+- npm 11.x
+- 保留同仓库下的 `../ykt-helper-desktop/packages/contracts/src` 目录。脚本构建时会打包共用的服务器清单和事件解析模块，支持标准、荷塘、长江和黄河雨课堂。
 
 ### 构建步骤
 ```bash

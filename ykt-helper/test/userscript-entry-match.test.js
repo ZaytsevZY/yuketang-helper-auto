@@ -30,6 +30,7 @@ test('injects on supported root URLs before the site navigates to /v2/web', () =
     'https://www.yuketang.cn/',
     'https://pro.yuketang.cn/',
     'https://changjiang.yuketang.cn/',
+    'https://huanghe.yuketang.cn/',
   ]) {
     assert.equal(patterns.some(pattern => matchesPattern(pattern, url)), true, url);
   }
@@ -47,6 +48,7 @@ test('injects on the supported mobile /m/v2 entry points without matching unrela
     'https://www.yuketang.cn/m/v2',
     'https://pro.yuketang.cn/m/v2/',
     'https://changjiang.yuketang.cn/m/v2/lesson/42',
+    'https://huanghe.yuketang.cn/m/v2/lesson/42',
   ]) {
     assert.equal(patterns.some(pattern => matchesPattern(pattern, url)), true, url);
   }
@@ -55,4 +57,14 @@ test('injects on the supported mobile /m/v2 entry points without matching unrela
     patterns.some(pattern => matchesPattern(pattern, 'https://api.yuketang.cn/m/v2')),
     false,
   );
+});
+
+test('covers the login, live and archived classroom paths on all four servers', () => {
+  const patterns = matchPatternsFrom(meta);
+  for (const host of ['www', 'pro', 'changjiang', 'huanghe']) {
+    for (const path of ['/web', '/web/login', '/v2/web/index', '/lesson/fullscreen/v3/123', '/v2/web/student-lesson-report/7/123']) {
+      const url = `https://${host}.yuketang.cn${path}`;
+      assert.ok(patterns.some(pattern => matchesPattern(pattern, url)), url);
+    }
+  }
 });
