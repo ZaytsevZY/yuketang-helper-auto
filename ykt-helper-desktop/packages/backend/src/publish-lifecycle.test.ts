@@ -174,6 +174,148 @@ describe('classroom publish lifecycle', () => {
     expect(await deadline()).toBe(dt + 42000);
   });
 
+  it('merges live and restored events without replaying historical actions', async () => {
+    const { receive, notices, runtime, loadPresentation, finish } =
+      await createFixture();
+    const list = () =>
+      runtime.facade.listClassroomTimeline(BrowserEnvironment.Standard, '7');
+    const dt = Date.now() - 5000;
+    const question = {
+      type: 'problem',
+      prob: 11,
+      pres: 9,
+      sid: 'slide-11',
+      dt,
+      limit: 60,
+    };
+    const timeline = [
+      { type: 'event', code: 'LESSON_START', dt: Math.floor(dt / 1000) - 5 },
+      {
+        type: 'event',
+        code: 'SHOW_PRESENTATION',
+        pres: 9,
+        dt: dt - 3000,
+        title: '章节一',
+      },
+      { type: 'slide', pres: 9, si: 2, dt: dt - 2000 },
+      question,
+      { type: 'notification', lessonId: 'another', content: 'wrong lesson' },
+      null,
+    ];
+    await receive({ op: 'hello', timeline });
+    await receive({ op: 'hello', timeline });
+    await loadPresentation();
+    expect(notices).toEqual([]);
+    expect((await runtime.facade.getProblem('11')).status).toBe('locked');
+    expect((await list()).map((item) => item.title)).toEqual([
+      '题目发布',
+      '课件开始放映',
+      '开始上课',
+    ]);
+    expect((await list())[0]).toMatchObject({
+      problemId: '11',
+      presentationId: '9',
+      slideId: 'slide-11',
+      occurredAt: dt,
+      detail: '作答时间 60 秒',
+    });
+    await receive({
+      op: 'unlockproblem',
+      eventId: 'live-id',
+      problem: question,
+    });
+    await receive({ op: 'fetchtimeline', timeline });
+    await receive({
+      op: 'extendtime',
+      eventId: 'more',
+      problem: { prob: 11, extend: 15 },
+    });
+    await receive({
+      op: 'extendtime',
+      eventId: 'more',
+      problem: { prob: 11, extend: 15 },
+    });
+    await receive({
+      op: 'showfinished',
+      event: { code: 'SHOW_FINISH', dt: Date.now() },
+    });
+    await finish();
+    await receive({ op: 'notification', notifications: [{ content: 'late' }] });
+    expect((await list()).map((item) => item.title)).toEqual([
+      '课堂结束',
+      '课件结束放映',
+      '答题延时',
+      '题目发布',
+      '课件开始放映',
+      '开始上课',
+    ]);
+    expect(
+      await runtime.facade.listClassroomTimeline(BrowserEnvironment.Pro, '7'),
+    ).toEqual([]);
+    expect(
+      await runtime.facade.listClassroomTimeline(
+        BrowserEnvironment.Standard,
+        '8',
+      ),
+    ).toEqual([]);
+  });
+
+  it('retains individual notification bodies only in the timeline and filters invalid items', async () => {
+    const { receive, notices, runtime } = await createFixture();
+    const dt = Date.now();
+    const batch = {
+      op: 'notification',
+      messageId: 'm',
+      notifications: [
+        { code: 'text', content: '第一条通知', dt },
+        {
+          code: 'text',
+          content: '<b>换教室</b>\n明天',
+          dt: dt + 1,
+          auth: 'raw-value',
+        },
+        { code: 'location_checkin_need_sign', dt: dt + 2 },
+        null,
+        {},
+        { content: { nested: true } },
+      ],
+    };
+    await receive(batch);
+    await receive(batch);
+    await receive({ ...batch, lessonid: '8', messageId: 'unrelated' });
+    const items = await runtime.facade.listClassroomTimeline(
+      BrowserEnvironment.Standard,
+      '7',
+    );
+    expect(items.map((item) => item.detail)).toEqual([
+      '请在雨课堂完成位置签到。',
+      '<b>换教室</b>\n明天',
+      '第一条通知',
+    ]);
+    expect(JSON.stringify(items)).not.toContain('raw-value');
+    expect(JSON.stringify(notices)).not.toContain('换教室');
+    expect(JSON.stringify(await runtime.facade.listLogs())).not.toContain(
+      '换教室',
+    );
+  });
+
+  it('retains the newest 300 events when a long snapshot arrives out of order', async () => {
+    const { receive, runtime } = await createFixture();
+    const timeline = Array.from({ length: 310 }, (_, i) => ({
+      type: 'notification',
+      content: '消息' + i,
+      dt: 1700000000 + i,
+    })).reverse();
+    await receive({ op: 'showpresentation', timeline });
+    const rows = await runtime.facade.listClassroomTimeline(
+      BrowserEnvironment.Standard,
+      '7',
+    );
+    expect(rows).toHaveLength(300);
+    expect(rows.at(-1)?.detail).toBe('消息10');
+    expect(rows[0]?.occurredAt).toBe(1700000309000);
+  });
+
   it('notifies only the selected account and does not forward untrusted notification content', async () => {
     const { receive, notices, finish } = await createFixture();
     const pick = {

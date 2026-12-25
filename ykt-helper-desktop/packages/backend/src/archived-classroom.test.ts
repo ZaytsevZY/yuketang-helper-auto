@@ -106,6 +106,30 @@ describe('ended classroom report discovery', () => {
     }
   });
 
+  it('keeps review notifications when the report arrives before the slides', async () => {
+    const f = fixture();
+    await f.runtime.start();
+    try {
+      await f.observe(currentId, 'student/review', {
+        timelineList: [
+          { type: 'notification', dt: 1700000000, content: '复习第三节' },
+          { type: 'event', code: 'LESSON_FINISH', dt: 1700000300 },
+          { type: 'slide', index: 1 },
+        ],
+      });
+      await f.observe(currentId, 'student/lesson-info', { lessonName: '回顾' });
+      const rows = await f.runtime.facade.listClassroomTimeline(
+        BrowserEnvironment.Pro,
+        currentId,
+      );
+      expect(rows.map((row) => row.title)).toEqual(['课堂结束', '课堂通知']);
+      expect(rows[1]?.detail).toBe('复习第三节');
+      expect(f.requests).toEqual([]);
+    } finally {
+      await f.runtime.stop();
+    }
+  });
+
   it('discovers the current report with extensionless slides after an older classroom', async () => {
     const f = fixture();
     await f.runtime.start();

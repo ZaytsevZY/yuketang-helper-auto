@@ -340,6 +340,33 @@ async function run() {
   };
   stub('backend:list-lessons', () => [lesson]);
   stub('backend:list-problems', () => problems);
+  stub('backend:list-classroom-timeline', (_event, _environment, id) => {
+    assert.equal(id, lesson.id);
+    return [
+      {
+        id: 3,
+        occurredAt: Date.now(),
+        kind: 'notification',
+        title: '课堂通知',
+        detail: '请阅读第三章。\n' + longToken,
+      },
+      {
+        id: 2,
+        occurredAt: Date.now() - 60000,
+        kind: 'problem',
+        title: '题目发布',
+        detail: '作答时间 90 秒',
+        problemId: 'second',
+      },
+      {
+        id: 1,
+        occurredAt: Date.now() - 90000,
+        kind: 'lesson',
+        title: '开始上课',
+        detail: '',
+      },
+    ];
+  });
   stub('backend:list-presentations', () => [
     {
       id: 'deck',
@@ -495,6 +522,7 @@ async function run() {
   );
   assert.deepEqual(requests, ['second']);
   assert.equal(submissions, 0);
+  window.setContentSize(960, 820);
   // Check the native viewport, including grid tracks that protrude into page padding.
   for (const id of ['classroom', 'problems', 'ai', 'settings', 'courseware']) {
     await command({ action: 'open', id });
@@ -504,10 +532,46 @@ async function run() {
         !getView(id).webContents.isLoading() &&
         evaluate(id, "!!document.querySelector('.panel-page')"),
     );
-    if (id === 'classroom')
+    if (id === 'classroom') {
       await until(() =>
-        evaluate(id, "!!document.querySelector('.selection-row')"),
+        evaluate(
+          id,
+          "document.querySelector('.timeline')?.textContent.includes('请阅读第三章')",
+        ),
       );
+      await click(id, '通知');
+      assert.equal(
+        await evaluate(id, "document.querySelectorAll('.timeline li').length"),
+        1,
+      );
+      await click(id, '全部');
+      await command({
+        action: 'bounds',
+        id,
+        bounds: { x: 20, y: 80, width: 420, height: 650 },
+      });
+      await until(() => evaluate(id, 'innerWidth===420'));
+      fs.writeFileSync(
+        path.join(output, 'classroom-timeline.png'),
+        (await getView(id).webContents.capturePage()).toPNG(),
+      );
+      await click(id, '查看题目');
+      await focused('problems');
+      await selected('problems', 'second');
+      await click('problems', '返回课堂');
+      await focused(id);
+      await click(id, '课件第 2 页');
+      await focused('courseware');
+      await until(() =>
+        evaluate(
+          'courseware',
+          "document.querySelector('.related-page-back')?.textContent.includes('返回课堂')",
+        ),
+      );
+      await click('courseware', '返回课堂');
+      await focused(id);
+      assert.equal(submissions, 0);
+    }
     for (const width of [360, 440, 560]) {
       await command({
         action: 'bounds',
@@ -517,7 +581,7 @@ async function run() {
       await until(() => evaluate(id, 'innerWidth===' + width));
       const overflow = await evaluate(
         id,
-        `[...document.querySelectorAll('.panel-scroll,.panel-page,.option-list,.problem-context,.selection-list,.settings-form,fieldset,.slide-controls, .file-field')].filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className||el.tagName)`,
+        `[...document.querySelectorAll('.panel-scroll,.panel-page,.timeline,.timeline article,.option-list,.problem-context,.selection-list,.settings-form,fieldset,.slide-controls, .file-field')].filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className||el.tagName)`,
       );
       assert.deepEqual(
         overflow,

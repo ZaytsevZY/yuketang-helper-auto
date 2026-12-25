@@ -27,6 +27,7 @@ import type {
   UpdateAiProfileSelectionInput,
 } from './assistant.js';
 import type {
+  ClassroomTimelineEntry,
   ClassroomSimulationAction,
   ClassroomSimulationState,
 } from './events.js';
@@ -83,6 +84,10 @@ export interface YuketangFacade {
     id: string,
   ): Promise<BrowserEnvironment>;
   listPresentations(lessonId: string): Promise<readonly Presentation[]>;
+  listClassroomTimeline(
+    environment: BrowserEnvironment,
+    lessonId: string,
+  ): Promise<readonly ClassroomTimelineEntry[]>;
   listProblems(lessonId: string): Promise<readonly ProblemContext[]>;
   watchLesson(id: string): AsyncIterable<LessonEvent>;
   getProblem(id: string): Promise<ProblemContext>;

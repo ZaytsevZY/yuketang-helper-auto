@@ -33,7 +33,12 @@ export interface ToolPanelState {
   navigationId?: number;
 }
 export type PanelNavigation = { environment: BrowserEnvironment } & (
-  | { kind: 'problem'; lessonId: string; problemId: string }
+  | {
+      kind: 'problem';
+      lessonId: string;
+      problemId: string;
+      origin?: 'classroom';
+    }
   | {
       kind: 'answer';
       lessonId: string;
@@ -41,7 +46,13 @@ export type PanelNavigation = { environment: BrowserEnvironment } & (
       draft: string;
       proposalId: string;
     }
-  | { kind: 'slide'; lessonId: string; presentationId: string; slideId: string }
+  | {
+      kind: 'slide';
+      lessonId: string;
+      presentationId: string;
+      slideId: string;
+      origin?: 'classroom';
+    }
   | {
       kind: 'slides';
       lessonId: string;
@@ -60,6 +71,13 @@ function validNavigation(id: ToolPanelId, value: unknown): boolean {
   if (!value || typeof value !== 'object') return false;
   const route = value as Record<string, unknown>;
   if (!isBrowserEnvironment(route.environment)) return false;
+  if (
+    route.origin !== undefined &&
+    (route.origin !== 'classroom' ||
+      (id !== 'problems' && id !== 'courseware') ||
+      (route.kind !== 'slide' && route.kind !== 'problem'))
+  )
+    return false;
   if (route.kind === 'assignment')
     return (
       id === 'ai' &&

@@ -33,6 +33,7 @@ import {
 } from '../workflows/lesson-state-machine.js';
 import { AnswerService, planSubmission } from './answer-service.js';
 import { ProblemService } from './problem-service.js';
+import { ClassroomTimeline } from './classroom-timeline.js';
 import { getRealtimeEvent, findEntity, firstText } from './classroom-events.js';
 
 const simulationLessonId = 'local-classroom-simulator';
@@ -43,6 +44,7 @@ export function isClassroomSimulationLesson(lessonId: string): boolean {
 }
 
 export class ActiveLessonService {
+  readonly #timelines = new Map<string, ClassroomTimeline>();
   readonly #remoteLessons = new Map<string, ActiveLesson>();
   readonly #environments = new Map<string, BrowserEnvironment>();
   readonly #problems: ProblemService;
@@ -126,6 +128,20 @@ export class ActiveLessonService {
       );
   }
 
+  private timeline(environment: BrowserEnvironment, lessonId: string) {
+    const key = environment + ':' + lessonId;
+    let timeline = this.#timelines.get(key);
+    if (!timeline) {
+      timeline = new ClassroomTimeline(lessonId);
+      this.#timelines.set(key, timeline);
+    }
+    return timeline;
+  }
+
+  listTimeline(environment: BrowserEnvironment, lessonId: string) {
+    return this.#timelines.get(environment + ':' + lessonId)?.list() ?? [];
+  }
+
   async connectLesson(
     environment: BrowserEnvironment,
     lessonId: string,
@@ -186,7 +202,10 @@ export class ActiveLessonService {
     this.client.connectLesson(
       connectedEnvironment,
       lessonId,
-      (message) => this.handleMessage(lessonId, message),
+      (message) => {
+        if (this.#environments.get(lessonId) === connectedEnvironment)
+          return this.handleMessage(lessonId, message);
+      },
       remote.presentationId,
     );
     this.#connectedLessons.set(connectedEnvironment, lessonId);
@@ -391,6 +410,7 @@ export class ActiveLessonService {
 
   close(): void {
     this.#stopArchivedCollection();
+    this.#timelines.clear();
     this.#pendingUnlocks.clear();
     this.#pendingPublishes.clear();
     this.#connectedLessons.clear();
@@ -409,6 +429,10 @@ export class ActiveLessonService {
       status: 'ended',
     });
     this.#environments.set(observation.lessonId, observation.environment);
+    if (observation.timeline)
+      this.timeline(observation.environment, observation.lessonId).restore(
+        observation.timeline,
+      );
     // A metadata-only response must not replace already collected slides.
     if (observation.presentation.slides.length === 0) return;
     await this.applyPresentation(
@@ -452,6 +476,17 @@ export class ActiveLessonService {
       return;
     }
     const event = getRealtimeEvent(message);
+    const environment = this.#environments.get(lessonId);
+    if (environment && session.lesson.status === 'active') {
+      this.timeline(environment, lessonId).observe(
+        message,
+        event,
+        this.clock.now(),
+        event?.kind === 'random-pick'
+          ? this.client.sessions.userId(environment)
+          : null,
+      );
+    }
     if (!event) return;
     if (event.kind === 'display') {
       const deckId = event.presentationId ?? session.display.presentationId;
@@ -464,7 +499,6 @@ export class ActiveLessonService {
       event.kind === 'random-pick' ||
       event.kind === 'classroom-notification'
     ) {
-      const environment = this.#environments.get(lessonId);
       if (!environment || session.lesson.status !== 'active') return;
       const notice = liveReminder(
         event,
@@ -609,9 +643,10 @@ export class ActiveLessonService {
       const start = normalizeTimestamp(waiting.dt ?? waiting.unlockedAt);
       const limit = numberValue(waiting.limit);
       if (start === null || !limit || limit <= 0) return;
-      waiting.limit =
-        (extensions.extend(event, start, start + limit * 1000, now) - start) /
-        1000;
+      const previous = start + limit * 1000;
+      const next = extensions.extend(event, start, previous, now);
+      if (next === previous) return;
+      waiting.limit = (next - start) / 1000;
     } else {
       if (!state || state.unlockedAt === null || state.deadlineAt === null)
         return;
@@ -632,6 +667,14 @@ export class ActiveLessonService {
       );
     }
     session.extensions.set(id, extensions);
+    const environment = this.#environments.get(lessonId);
+    if (environment)
+      this.timeline(environment, lessonId).extend(
+        id,
+        event.seconds,
+        event.at ?? now,
+        event.key,
+      );
   }
 
   private async applyUnlock(
@@ -873,6 +916,7 @@ export class ActiveLessonService {
   }
 
   private async resetSimulation(): Promise<void> {
+    this.#timelines.delete('standard:' + simulationLessonId);
     for (const key of this.#noticeTimes.keys()) {
       if (key.includes(simulationLessonId)) this.#noticeTimes.delete(key);
     }

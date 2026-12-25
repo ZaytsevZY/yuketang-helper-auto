@@ -13,6 +13,7 @@ import {
   type AppLogEntry,
   type AppSettings,
   type BrowserEnvironment,
+  type ClassroomTimelineEntry,
   type ClassroomNotice,
   type ClassroomSimulationAction,
   type ClassroomSimulationState,
@@ -566,6 +567,13 @@ class BaselineFacade implements YuketangFacade {
 
   async listPresentations(lessonId: string): Promise<readonly Presentation[]> {
     return this.lessons.getSession(lessonId)?.listPresentations() ?? [];
+  }
+
+  async listClassroomTimeline(
+    environment: BrowserEnvironment,
+    lessonId: string,
+  ): Promise<readonly ClassroomTimelineEntry[]> {
+    return this.activeLessons?.listTimeline(environment, lessonId) ?? [];
   }
 
   async listProblems(lessonId: string): Promise<readonly ProblemContext[]> {

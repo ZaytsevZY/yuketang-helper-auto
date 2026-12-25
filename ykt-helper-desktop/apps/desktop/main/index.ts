@@ -485,6 +485,15 @@ function registerIpc(): void {
       );
     },
   );
+  ipcMain.handle(
+    IpcChannel.ListClassroomTimeline,
+    (event, environment: unknown, lessonId: unknown) => {
+      assertTrustedIpc(event.sender, event.senderFrame?.url ?? '');
+      if (!isBrowserEnvironment(environment) || typeof lessonId !== 'string')
+        throw new Error('Invalid classroom timeline request.');
+      return getRuntime().facade.listClassroomTimeline(environment, lessonId);
+    },
+  );
   ipcMain.handle(IpcChannel.ListProblems, async (event, lessonId: unknown) => {
     assertTrustedIpc(event.sender, event.senderFrame?.url ?? '');
     if (typeof lessonId !== 'string') throw new Error('Invalid lesson id.');

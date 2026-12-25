@@ -5,7 +5,7 @@ import {
   type ClassroomNotice,
 } from '@ykt/contracts';
 
-type RealtimeEvent =
+export type RealtimeEvent =
   | { kind: 'timeline'; timeline: unknown }
   | { kind: 'unlockproblem'; problem: Record<string, unknown> }
   | { kind: 'answered'; problemId: string; answer: AnswerValue }
@@ -121,7 +121,7 @@ function publishCategory(
   return publishAction.test(op) ? 'other' : null;
 }
 
-function normalizeOp(message: Record<string, unknown>): string {
+export function normalizeOp(message: Record<string, unknown>): string {
   return String(message.op ?? message.type ?? '')
     .trim()
     .toLowerCase()

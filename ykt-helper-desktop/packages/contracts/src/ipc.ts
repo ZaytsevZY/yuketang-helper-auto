@@ -35,6 +35,7 @@ import type {
   UpdateAiProfileSelectionInput,
 } from './assistant.js';
 import type {
+  ClassroomTimelineEntry,
   ClassroomNotice,
   NoticeDeliveryReport,
   ClassroomSimulationAction,
@@ -80,6 +81,7 @@ export const IpcChannel = {
   ListPresentations: 'backend:list-presentations',
   GetLessonCollectionStatus: 'classroom:get-collection-status',
   LessonCollectionStatusChanged: 'classroom:collection-status-changed',
+  ListClassroomTimeline: 'backend:list-classroom-timeline',
   ListProblems: 'backend:list-problems',
   ValidateAnswer: 'backend:validate-answer',
   SubmitAnswer: 'backend:submit-answer',
@@ -185,6 +187,10 @@ export interface DesktopApi {
   onLessonCollectionStatusChanged(
     listener: (status: LessonCollectionStatus) => void,
   ): () => void;
+  listClassroomTimeline(
+    environment: BrowserEnvironment,
+    lessonId: string,
+  ): Promise<readonly ClassroomTimelineEntry[]>;
   listProblems(lessonId: string): Promise<readonly ProblemContext[]>;
   validateAnswer(input: AnswerInput): Promise<ValidationResult>;
   submitAnswer(input: AnswerInput): Promise<SubmissionResult>;

@@ -16,6 +16,7 @@ import {
   type BrowserState,
   type PanelNavigation,
   type ToolPanelAction,
+  type ClassroomTimelineEntry,
   type ClassroomNotice,
   type NoticeDeliveryReport,
   type ClassroomSimulationAction,
@@ -216,6 +217,12 @@ const api: DesktopApi = Object.freeze({
       );
     };
   },
+  listClassroomTimeline: (environment: BrowserEnvironment, lessonId: string) =>
+    ipcRenderer.invoke(
+      IpcChannel.ListClassroomTimeline,
+      environment,
+      lessonId,
+    ) as Promise<readonly ClassroomTimelineEntry[]>,
   listProblems: (lessonId: string) =>
     ipcRenderer.invoke(IpcChannel.ListProblems, lessonId) as Promise<
       readonly ProblemContext[]

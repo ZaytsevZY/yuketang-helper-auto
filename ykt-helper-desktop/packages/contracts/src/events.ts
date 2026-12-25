@@ -88,3 +88,22 @@ export interface ClassroomSimulationState {
   readonly publishedProblemIds: readonly string[];
   readonly lastEvent: string;
 }
+
+/** Plain text for the classroom panel. Never forward the raw socket frame. */
+export interface ClassroomTimelineEntry {
+  readonly id: number;
+  readonly occurredAt: number | null;
+  readonly kind:
+    | 'lesson'
+    | 'courseware'
+    | 'problem'
+    | 'notification'
+    | 'random-pick'
+    | 'other';
+  readonly title: string;
+  readonly detail: string;
+  readonly problemId?: string;
+  readonly presentationId?: string;
+  readonly slideId?: string;
+  readonly page?: number;
+}

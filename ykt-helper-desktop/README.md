@@ -39,6 +39,14 @@ node node_modules/electron/install.js
 
 `Cannot find native binding` 的 npm optional-dependencies 提示不一定是真正原因；Windows 应用控制阻止加载也可能产生该提示（[Electron #52481](https://github.com/electron/electron/issues/52481)）。请根据内层 `cause` 排查，不要直接删除项目锁文件或关闭系统安全策略。下载失败时可使用本文末尾的 Electron 镜像配置后重试安装命令。
 
+## 课堂时间线
+
+在桌面端打开「课堂」，选择并连接课堂。连接按钮下方按时间倒序列出上课、课件放映、发题、答题延时、随机点名、通知和下课记录。普通翻页只更新教师页。可筛选「题目」或「通知」，点击「展开全文」阅读长消息。题目与课件同步后，可从记录跳到题目或对应课件页，再点「返回课堂」。
+
+- 参考 [course_helper 的时间线](https://github.com/AneryCoft/course_helper/blob/d9dc834962dd72fac09d2efb944bf8643bf7c84e/lib/pages/presentation/timeline.dart)，合并实时消息、入场快照、重新同步和课堂回顾返回的事件。回顾数据以服务器实际提供的内容为准。缺少时间的记录显示「—」，排在有时间的记录之后。
+- 每个服务器的每节课在内存中保留最近 300 条，默认显示 20 条，可查看更早记录。退出或切换账号会清空本次会话。重连后可以从服务器返回的时间线恢复部分记录。
+- 通知正文逐条以纯文本显示，每条最多保留 8192 个字符。系统通知和弹窗保留简短提示。关闭提醒不会关闭时间线。
+
 ## 课堂实时事件
 
 课件页显示老师正在展示的课件和页码，用户可独立翻页。桌面端和浏览器脚本共用[事件解析模块](packages/contracts/src/live-classroom.ts)，参考了 [course_helper 的事件类型](https://github.com/AneryCoft/course_helper/blob/master/lib/pages/presentation/connect.dart)。浏览器脚本构建时直接打包此模块，无需先构建桌面端。

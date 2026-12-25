@@ -11,6 +11,7 @@ import {
 } from 'vue';
 import {
   ProblemType,
+  BrowserTargets,
   supportsAutomaticImages,
   type AiProfileView,
   type AnswerProposal,
@@ -37,6 +38,7 @@ import AssignmentsPanel from './AssignmentsPanel.vue';
 import CourseProgressPanel from './CourseProgressPanel.vue';
 import type { AssignmentAiDraft } from '../assignment-ai';
 import AccountManager from './AccountManager.vue';
+import ClassroomTimeline from './ClassroomTimeline.vue';
 import ClassroomSimulator from './ClassroomSimulator.vue';
 import ProblemPicker from './ProblemPicker.vue';
 import { enterActiveLessons } from '../auto-join';
@@ -167,6 +169,10 @@ const emit = defineEmits<{
 const user = ref<UserProfile | null>(null);
 const lessons = ref<readonly Lesson[]>([]);
 const selectedLessonId = ref('');
+const timelineRefresh = ref(0);
+const serverName = computed(() =>
+  BrowserTargets.find((target) => target.id === props.environment)?.label,
+);
 const problems = ref<readonly ProblemContext[]>([]);
 const selectedProblemId = ref('');
 const answerDrafts = new Map<string, { draft: string; proposalId: string }>();
@@ -624,6 +630,7 @@ if (configurationChannel) configurationChannel.onmessage = (event) => {
 
 const workspaceReady = ref(false);
 const navigating = ref(false);
+const timelineNavigationId = ref<number>();
 // A new native view may finish loading after the source has already opened it.
 watch([workspaceReady, () => props.navigationId], async ([ready, id]) => {
   if (!ready || !id) {
@@ -640,6 +647,8 @@ watch([workspaceReady, () => props.navigationId], async ([ready, id]) => {
     const route = await window.yuketang.takePanelNavigation(id);
     if (!route || !current()) return;
     if (route.environment !== props.environment) throw new Error();
+    if ('origin' in route && route.origin === 'classroom')
+      timelineNavigationId.value = id;
     clearMessages();
     if (route.kind === 'assignment') {
       receiveAssignment(route);
@@ -737,6 +746,8 @@ onMounted(async () => {
     }),
     window.yuketang.onClassroomNotice((notice) => {
       if (props.automationOwner !== false) void handleClassroomNotice(notice);
+      if (props.page === 'classroom' && notice.lessonId === selectedLessonId.value)
+        timelineRefresh.value++;
     }),
     window.yuketang.onLessonCollectionStatusChanged(receiveCollectionStatus),
   );
@@ -998,6 +1009,7 @@ async function loadLessonData() {
     environment !== props.environment
   )
     return;
+  if (props.page === 'classroom') timelineRefresh.value++;
   if (collectionResult.status === 'fulfilled') {
     if (collectionResult.value) receiveCollectionStatus(collectionResult.value);
     // A push may arrive while the other reads are still pending.
@@ -2571,6 +2583,13 @@ function clamp(value: number, min: number, max: number): number {
         返回题目
       </button>
       <button
+        v-else-if="navigationId && timelineNavigationId === navigationId"
+        class="related-page-back"
+        @click="emit('selectPage', 'classroom')"
+      >
+        返回课堂
+      </button>
+      <button
         v-else-if="page === 'courseware' && navigationId"
         class="related-page-back"
         @click="emit('selectPage', 'problems')"
@@ -2584,9 +2603,15 @@ function clamp(value: number, min: number, max: number): number {
             <CourseProgressPanel v-else-if="page === 'courses'" :environment="environment" />
           </KeepAlive>
         </div>
-        <section v-if="page === 'classroom'" class="panel-page">
+        <section v-if="page === 'classroom'" class="panel-page classroom-page">
           <div class="section-heading">
-            <h2>当前课堂</h2>
+            <div>
+              <h2>课堂列表 <span class="count-badge">{{ lessons.length }}</span></h2>
+              <div class="classroom-meta">
+                {{ user?.name || '尚未读取用户' }} · {{ serverName }} ·
+                {{ runtime?.state === 'running' ? '后端运行中' : '连接中' }}
+              </div>
+            </div>
             <button
               type="button"
               :disabled="busy === 'refresh'"
@@ -2596,39 +2621,6 @@ function clamp(value: number, min: number, max: number): number {
             </button>
           </div>
 
-          <dl class="fact-list">
-            <div>
-              <dt>用户</dt>
-              <dd>{{ user?.name || '尚未读取' }}</dd>
-            </div>
-            <div>
-              <dt>环境</dt>
-              <dd>{{ environment }}</dd>
-            </div>
-            <div>
-              <dt>课堂名称</dt>
-              <dd>
-                {{
-                  selectedLesson ? lessonDisplayName(selectedLesson) : '未选择'
-                }}
-              </dd>
-            </div>
-            <div>
-              <dt>课堂 ID</dt>
-              <dd>{{ selectedLesson?.id || '未选择' }}</dd>
-            </div>
-            <div>
-              <dt>状态</dt>
-              <dd>
-                {{ runtime?.state === 'running' ? '后端运行中' : '连接中' }}
-              </dd>
-            </div>
-          </dl>
-
-          <div class="section-divider">
-            <h3>课堂列表</h3>
-            <span>{{ lessons.length }} 个</span>
-          </div>
           <div v-if="lessons.length" class="selection-list">
             <label
               v-for="lesson in lessons"
@@ -2643,8 +2635,11 @@ function clamp(value: number, min: number, max: number): number {
                 @change="setLesson(lesson.id)"
               />
               <span>
-                <strong>{{ lessonDisplayName(lesson) }}</strong>
-                <small>课堂 ID：{{ lesson.id }} · {{ lesson.status }}</small>
+                <strong :title="lessonDisplayName(lesson)">{{ lessonDisplayName(lesson) }}</strong>
+                <small>
+                  {{ lesson.status === 'active' ? '上课中' : lesson.status === 'ended' ? '已结束' : '未开始' }}
+                  · ID {{ lesson.id }}
+                </small>
               </span>
             </label>
           </div>
@@ -2661,6 +2656,18 @@ function clamp(value: number, min: number, max: number): number {
           >
             {{ connectingLesson ? '正在连接' : '连接所选课堂' }}
           </button>
+
+          <ClassroomTimeline
+            v-if="selectedLessonId && automationOwner !== true"
+            :key="environment + ':' + selectedLessonId"
+            :environment="environment"
+            :lesson-id="selectedLessonId"
+            :refresh="timelineRefresh"
+            :active="active !== false"
+            :presentations="presentations"
+            :problems="problems"
+            @navigate="(page, route) => emit('selectPage', page, route)"
+          />
 
           <div class="section-divider">
             <h3>当前来源</h3>
@@ -4391,6 +4398,24 @@ button:disabled {
   margin-top: 12px;
 }
 
+.classroom-meta {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.classroom-page .section-divider {
+  margin-top: 12px;
+}
+.classroom-page .selection-list {
+  max-height: 140px;
+  overflow-y: auto;
+}
+.classroom-page .selection-row strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .fact-list {
   margin: 0;
   border-top: 1px solid var(--line);

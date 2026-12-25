@@ -27,6 +27,7 @@ export interface ObservedBrowserHttpResponse {
 }
 
 export interface BrowserArchivedPresentationObservation {
+  timeline?: readonly unknown[];
   environment: BrowserEnvironment;
   lessonId: string;
   lessonTitle: string;
@@ -480,7 +481,11 @@ export class BrowserLessonCollector {
     if (!environment || !lessonId) return;
     const contextId = input.contextId ?? `${environment}:${lessonId}`;
     let report = this.#archivedReports.get(contextId);
-    if (!report || report.lessonId !== lessonId) {
+    if (
+      !report ||
+      report.lessonId !== lessonId ||
+      report.environment !== environment
+    ) {
       if (report?.emitTimer) clearTimeout(report.emitTimer);
       report = {
         environment,
@@ -530,8 +535,11 @@ export class BrowserLessonCollector {
     }
     // Metadata alone discovers a lesson; lazy or cached images need not emit
     // any new Image response at all.
-    if (report.lessonTitle || report.slides.size > 0)
-      await this.emitArchivedPresentation(report);
+    const data = record(root?.data);
+    const rows = data?.timelineList ?? data?.timeline;
+    const timeline = Array.isArray(rows) ? rows : [];
+    if (report.lessonTitle || report.slides.size > 0 || timeline.length)
+      await this.emitArchivedPresentation(report, timeline);
   }
 
   private observeArchivedSlideImage(
@@ -563,6 +571,7 @@ export class BrowserLessonCollector {
 
   private async emitArchivedPresentation(
     report: ArchivedReportState,
+    timeline: readonly unknown[] = [],
   ): Promise<void> {
     const presentation: Presentation = {
       id: `report-${report.lessonId}`,
@@ -594,6 +603,7 @@ export class BrowserLessonCollector {
       environment: report.environment,
       lessonId: report.lessonId,
       lessonTitle: report.lessonTitle,
+      ...(timeline.length ? { timeline } : {}),
       presentation,
     };
     for (const listener of this.#archivedListeners) await listener(observation);
