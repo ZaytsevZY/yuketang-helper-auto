@@ -1,4 +1,5 @@
 import { ToolPanelsController } from './tool-panels-controller.js';
+import { AccountManager } from './account-manager.js';
 import { AssignmentAssets } from './assignment-assets.js';
 import { openAssignmentAnswerWindow } from './assignment-answer-window.js';
 import { existsSync } from 'node:fs';
@@ -28,6 +29,7 @@ import {
   parseLessonPage,
   isWebAreaBounds,
   isToolPanelAction,
+  type AccountState,
   type AnswerInput,
   type ConnectAiProfileInput,
   type ClassroomSimulationAction,
@@ -94,11 +96,26 @@ if (electronSquirrelStartup) {
 
 configureStorageProfile();
 
+let accounts: AccountManager;
 const hasSingleInstanceLock =
   !electronSquirrelStartup && app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
   app.quit();
 } else {
+  // Keep the process lock global, including when switching profiles.
+  try {
+    accounts = new AccountManager(app.getPath('userData'), (path) =>
+      shell.trashItem(path),
+    );
+    app.setPath('sessionData', accounts.directory);
+  } catch (error) {
+    reportStartupError(error);
+    dialog.showErrorBox(
+      '无法打开账号数据',
+      `请检查 ${app.getPath('userData')} 中的 accounts.json 和账号目录权限。为避免使用错误的账号，应用将退出。`,
+    );
+    app.exit(1);
+  }
   app.on('second-instance', () => {
     if (!mainWindow || mainWindow.isDestroyed()) {
       if (app.isReady()) void createWindow().catch(reportStartupError);
@@ -130,7 +147,30 @@ function isTrustedRenderer(sender: WebContents, senderUrl: string): boolean {
   );
 }
 
+async function manageAccounts(input: unknown): Promise<AccountState> {
+  const previous = accounts.state.accounts;
+  const state = await accounts.manage(input, assignmentAnswerPending);
+  if (previous !== state.accounts) {
+    if (state.restarting) {
+      // Let IPC and the CLI send their response before shutting down.
+      setImmediate(() => {
+        app.relaunch();
+        app.quit();
+      });
+    }
+    for (const contents of [mainWindow?.webContents, ...toolContents]) {
+      if (contents && !contents.isDestroyed())
+        contents.send(IpcChannel.AccountsChanged, state);
+    }
+  }
+  return state;
+}
+
 function registerIpc(): void {
+  ipcMain.handle(IpcChannel.ManageAccounts, (event, input: unknown) => {
+    assertTrustedIpc(event.sender, event.senderFrame?.url ?? '');
+    return manageAccounts(input);
+  });
   ipcMain.handle(IpcChannel.GetRuntimeStatus, async (event) => {
     if (!isTrustedRenderer(event.sender, event.senderFrame?.url ?? '')) {
       throw new Error('IPC request rejected.');
@@ -1129,7 +1169,7 @@ async function createWindow(): Promise<void> {
     runtime = undefined;
   });
 
-  const storageDirectory = join(app.getPath('userData'), 'storage');
+  const storageDirectory = join(accounts.directory, 'storage');
   const dataStore = new SqliteAppDataStore(
     join(storageDirectory, 'yuketang.sqlite'),
   );
@@ -1220,6 +1260,7 @@ async function createWindow(): Promise<void> {
   await nextRuntime.start();
   windowResources.cliServer = new DesktopCliServer(
     createDesktopCliHandler({
+      manageAccounts,
       facade: nextRuntime.facade,
       openLesson: (environment, lessonId, status) =>
         nextBrowserController.openLesson(environment, lessonId, status),

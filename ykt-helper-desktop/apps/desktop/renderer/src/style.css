@@ -764,3 +764,33 @@ svg {
     grid-template-rows: max-content minmax(280px, 1fr);
   }
 }
+.account-button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  max-width: 132px;
+  padding: 5px 8px;
+  color: var(--green-strong);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.account-button:hover {
+  background: var(--green-soft);
+}
+.account-button svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+}
+.account-button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 760px) {
+  .account-button span {
+    display: none;
+  }
+}

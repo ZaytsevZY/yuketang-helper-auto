@@ -36,6 +36,7 @@ import {
 import AssignmentsPanel from './AssignmentsPanel.vue';
 import CourseProgressPanel from './CourseProgressPanel.vue';
 import type { AssignmentAiDraft } from '../assignment-ai';
+import AccountManager from './AccountManager.vue';
 import ClassroomSimulator from './ClassroomSimulator.vue';
 import ProblemPicker from './ProblemPicker.vue';
 import { enterActiveLessons } from '../auto-join';
@@ -3742,6 +3743,7 @@ function clamp(value: number, min: number, max: number): number {
             </button>
           </div>
 
+          <AccountManager />
           <form
             v-if="settingsDraft"
             class="settings-form"

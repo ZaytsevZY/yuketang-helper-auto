@@ -72,9 +72,30 @@ CLI 同样通过 Facade 读取本次会话结果：`npm run cli -- assignment li
 
 点击作业标题或“查看详情”可阅读题干、选项、作答、附件名称、分数及教师评语，支持加密字体、离线公式和图片回退。符合条件的作业可打开官方作答窗口，关闭后更新当前条目；详情刷新不重新收集全部课程。已交卷、已出分且开放查看的考试可读取详情与已发布参考答案，其余考试保留封面。CLI 使用 `assignment detail <id>`，单题读取使用 `assignment question <id> --index <题号>`。协议及功能边界见 [作业详情说明](docs/assignment-detail.md)。
 
+## 多账号管理
+
+点击顶部账号名，或打开「设置 → 账号管理」。输入本地备注并添加账号，再点击「切换 → 重启并切换」。首次使用时请选择对应服务器，在官方页面登录。每个账号都能使用四个服务器，名称仅用于本地区分。请为不同身份分别创建账号，在同一个空间内直接更换网页登录不会自动分离已有数据。
+
+- 默认账号沿用原有登录、课程记录与设置，无需迁移。其他账号分别保存浏览器会话、课程、作业缓存、日志和 AI 配置。程序记住上次选择，最近切换的账号排在前面。
+- 切换会关闭所有标签页、断开课堂连接并重启桌面端。请先保存未完成的内容并关闭作答窗口。切换到当前账号不会重启。
+- 账号列表保存在应用数据目录的 `accounts.json`，新账号数据位于 `accounts/<id>/`。当前账号和默认账号不能移除。移除其他账号会把对应本地数据移到系统回收站，网站上的账号不受影响。
+
+桌面端运行时，CLI 与界面共用账号。命令返回 `accounts`、`activeId` 和 `restarting`，请用列表中的固定 ID 操作。添加后仍使用原账号。`switch` 会等待重启并核对当前 ID，超时后可用 `list` 检查。
+
+```sh
+npm run cli -- account list
+npm run cli -- account add "助教"
+npm run cli -- account rename <id> "课程助教"
+npm run cli -- account switch <id>
+npm run cli -- account switch default
+npm run cli -- account remove <id> --commit
+```
+
+独立 CLI 使用[单独的会话文件列表](docs/cli-assignments.md#独立账号管理)。参考 [course_helper 的账号管理实现](https://github.com/AneryCoft/course_helper/blob/master/lib/session/account.dart)，本项目在桌面端使用独立的 [Electron 会话目录](https://www.electronjs.org/docs/latest/api/app#appsetpathname-path)。
+
 ## CLI 调用
 
-作业/考试命令现支持 **不运行 Desktop 的独立模式**：追加 `--headless --session-file <path|->`，由纯 Node 会话读取真实接口。支持 `assignment|homework|exam` 的 `list`、`detail`、`question`、`answer`，列表筛选、按原题号提取及跨进程详情缓存。会话格式、命令及权限边界见[独立 CLI 说明](docs/cli-assignments.md)。
+作业/考试命令现支持 **不运行 Desktop 的独立模式**，选定独立账号后追加 `--headless`，或直接追加 `--headless --session-file <path|->`，由纯 Node 会话读取真实接口。支持 `assignment|homework|exam` 的 `list`、`detail`、`question`、`answer`，列表筛选、按原题号提取及跨进程详情缓存。会话格式、命令及权限边界见[独立 CLI 说明](docs/cli-assignments.md)。
 
 桌面程序运行后，可通过本机 Named Pipe 调用同一个 Backend Runtime。CLI 与 GUI
 共用同一个 `YuketangFacade`，界面上的所有功能都有对应命令：
@@ -150,7 +171,7 @@ CLI 的 stdout 只输出 JSON；诊断和用法信息写入 stderr。`slide read
 `browser`、`layout`、`network`、`presentation export`、`slide download` 以及
 `ai ask --capture-page` 依赖正在运行的桌面进程；未运行时返回 `NOT_IMPLEMENTED`
 （管道无法连接时为 `DESKTOP_UNAVAILABLE`）。Desktop 模式不直接读取凭据文件或 SQLite；
-作业/考试的 `--headless` 模式只读取显式指定的会话文件，不启动浏览器登录，也不读取 Desktop Cookie 数据库。
+作业/考试的 `--headless` 模式只读取用户指定或选定的会话文件，不启动浏览器登录，也不读取 Desktop Cookie 数据库。
 运行 `npm run cli -- help` 可查看完整命令。
 
 ## 当前边界

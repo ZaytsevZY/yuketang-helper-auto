@@ -1,3 +1,4 @@
+import type { AccountAction, AccountState } from './accounts.js';
 import type { PanelNavigation, ToolPanelAction } from './tool-panels.js';
 import type { AssignmentDetail, AssignmentAsset } from './assignment-detail.js';
 import type {
@@ -47,6 +48,8 @@ import type {
 } from './network.js';
 
 export const IpcChannel = {
+  ManageAccounts: 'accounts:manage',
+  AccountsChanged: 'accounts:changed',
   GetRuntimeStatus: 'runtime:get-status',
   GetSettings: 'storage:get-settings',
   UpdateSettings: 'storage:update-settings',
@@ -119,6 +122,8 @@ export const IpcChannel = {
 } as const;
 
 export interface DesktopApi {
+  manageAccounts(action: AccountAction): Promise<AccountState>;
+  onAccountsChanged(listener: (state: AccountState) => void): () => void;
   getRuntimeStatus(): Promise<RuntimeStatus>;
   getSettings(): Promise<AppSettings>;
   updateSettings(settings: Partial<AppSettings>): Promise<AppSettings>;

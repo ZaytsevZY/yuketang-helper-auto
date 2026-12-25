@@ -8,6 +8,7 @@ import {
   YuketangError,
   isBrowserEnvironment,
   parseLessonPage,
+  type AccountState,
   type AnswerInput,
   type BrowserState,
   type ClassroomSimulationAction,
@@ -82,6 +83,7 @@ export interface DesktopCliContext {
     status: 'upcoming' | 'active' | 'ended' | undefined,
   ): Promise<void>;
   prepareImage(imageUrl: string): Promise<string>;
+  manageAccounts?(input: unknown): Promise<AccountState>;
   readonly desktop?: CliDesktopControls;
 }
 
@@ -100,6 +102,9 @@ async function dispatch(
   const desktop = () => requireDesktop(context, method);
 
   switch (method) {
+    case CliRpcMethod.AccountManage:
+      if (!context.manageAccounts) throw invalid('桌面端未启用账号管理。');
+      return context.manageAccounts(params);
     case CliRpcMethod.Status:
       return facade.getStatus();
     case CliRpcMethod.SettingsGet:

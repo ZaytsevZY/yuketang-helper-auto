@@ -123,6 +123,10 @@ npm start
 - 支持模拟 Chrome 浏览器行为
 - 为开发者提供了模拟事件、网络实验室和诊断工具
 
+5. **多账号管理**
+
+点击桌面端顶部账号名可添加、改名、切换或移除本地账号。原有登录和配置保留在默认账号中。切换会重启桌面端，请先保存未完成的内容。详见[桌面端和 CLI 账号管理](./ykt-helper-desktop/README.md#多账号管理)及[独立 CLI 会话](./ykt-helper-desktop/docs/cli-assignments.md#独立账号管理)。
+
 ## AI 辅助开发
 
 ![](./static/desktop/9.png)

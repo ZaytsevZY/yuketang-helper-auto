@@ -2,6 +2,8 @@ import type { AssignmentDetail, AssignmentAsset } from '@ykt/contracts';
 import { contextBridge, ipcRenderer } from 'electron';
 import {
   IpcChannel,
+  type AccountAction,
+  type AccountState,
   type AssignmentSnapshot,
   type CourseProgressSnapshot,
   type CourseProgressRangeMonths,
@@ -46,6 +48,18 @@ import {
 } from '@ykt/contracts';
 
 const api: DesktopApi = Object.freeze({
+  manageAccounts: (action: AccountAction) =>
+    ipcRenderer.invoke(
+      IpcChannel.ManageAccounts,
+      action,
+    ) as Promise<AccountState>,
+  onAccountsChanged: (listener: (state: AccountState) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: AccountState) =>
+      listener(state);
+    ipcRenderer.on(IpcChannel.AccountsChanged, handler);
+    return () =>
+      ipcRenderer.removeListener(IpcChannel.AccountsChanged, handler);
+  },
   getRuntimeStatus: () =>
     ipcRenderer.invoke(IpcChannel.GetRuntimeStatus) as Promise<RuntimeStatus>,
   getSettings: () =>

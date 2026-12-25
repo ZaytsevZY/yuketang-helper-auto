@@ -12,6 +12,7 @@ export const DesktopCliPipePath =
     : `/tmp/yuketang-helper-desktop-v1${unixUserSuffix}.sock`;
 
 export const CliRpcMethod = {
+  AccountManage: 'account.manage',
   Status: 'status',
   SettingsGet: 'settings.get',
   SettingsUpdate: 'settings.update',

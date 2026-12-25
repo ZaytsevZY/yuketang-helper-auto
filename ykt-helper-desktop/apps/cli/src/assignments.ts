@@ -12,6 +12,7 @@ import {
   type AssignmentSnapshot,
   type JsonValue,
 } from '@ykt/contracts';
+import { resolveSessionFile } from './headless-accounts.js';
 import { requestDesktop } from './rpc-client.js';
 
 export interface AssignmentArgs {
@@ -54,9 +55,16 @@ export async function executeAssignments(
   const refresh = args.options.has('refresh');
   let standalone: HeadlessAssignments | undefined;
   if (args.options.has('headless')) {
-    const file = option('session-file') ?? process.env.YKT_SESSION_FILE;
+    if (args.options.has('session-file') && !option('session-file'))
+      invalid('请指定会话文件。');
+    const file = resolveSessionFile(
+      option('session-file'),
+      process.env.YKT_SESSION_FILE,
+    );
     if (!file)
-      invalid('独立模式需要 --session-file <path|-> 或 YKT_SESSION_FILE。');
+      invalid(
+        '请先选择独立账号，或使用 --session-file <path|-> 或 YKT_SESSION_FILE。',
+      );
     let input: string;
     if (file === '-') {
       input = '';

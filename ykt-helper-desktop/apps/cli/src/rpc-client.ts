@@ -74,11 +74,16 @@ export async function requestDesktop(
         fail(error instanceof Error ? error : new Error('Invalid response.'));
       }
     });
+    socket.once('close', () => {
+      if (!settled)
+        fail(new DesktopCliError('DESKTOP_UNAVAILABLE', '桌面端连接已关闭。'));
+    });
     socket.once('error', (error) => {
       const connectionError = error as NodeJS.ErrnoException;
       fail(
         connectionError.code === 'ENOENT' ||
-          connectionError.code === 'ECONNREFUSED'
+          connectionError.code === 'ECONNREFUSED' ||
+          connectionError.code === 'ECONNRESET'
           ? new DesktopCliError(
               'DESKTOP_UNAVAILABLE',
               '雨课堂助手桌面端未运行或尚未准备完成。',

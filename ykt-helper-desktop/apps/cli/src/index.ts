@@ -1,16 +1,20 @@
 #!/usr/bin/env node
 import process from 'node:process';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import {
   BrowserTargets,
+  YuketangError,
   CliRpcMethod,
   isBrowserEnvironment,
+  type AccountAction,
   type BrowserEnvironment,
   type JsonValue,
 } from '@ykt/contracts';
 
 import { DesktopCliError, requestDesktop } from './rpc-client.js';
 import { AssignmentReadError } from '@ykt/backend';
+import { manageHeadlessAccounts } from './headless-accounts.js';
 import { executeAssignments } from './assignments.js';
 
 interface ParsedArgs {
@@ -21,6 +25,13 @@ interface ParsedArgs {
 const environments = BrowserTargets.map(({ id }) => id).join('|');
 const usage = `Usage:
   ykt status
+  ykt account list
+  ykt account add <name>
+  ykt account rename <id> <name>
+  ykt account switch <id>    (restarts Desktop and waits for it to reconnect)
+  ykt account remove <id> --commit
+  Add --headless to manage standalone accounts (add requires --session-file <path>).
+  Standalone switches do not restart Desktop.
   ykt settings get
   ykt settings update --from -
   ykt settings reset
@@ -73,7 +84,7 @@ const usage = `Usage:
 Conventions:
   '-' reads text/JSON from stdin (prompts, translations, API keys, answer JSON).
   All successful results are written as JSON to stdout.
-  Assignment/homework/exam --headless runs in Node without Desktop or a browser.
+  Account/assignment/homework/exam --headless runs in Node without Desktop or a browser.
   Other commands require the desktop app to be running.`;
 
 async function main(): Promise<void> {
@@ -96,6 +107,8 @@ async function execute(args: ParsedArgs): Promise<JsonValue> {
   if (group === 'status' && action === undefined) {
     return requestDesktop(CliRpcMethod.Status);
   }
+
+  if (group === 'account') return executeAccount(args);
 
   if (group === 'settings') {
     if (action === 'get') return requestDesktop(CliRpcMethod.SettingsGet);
@@ -340,6 +353,75 @@ async function executeProfile(
     );
   }
   throw new CliUsageError(`未知 profile 命令：${subAction}`);
+}
+
+async function executeAccount(args: ParsedArgs): Promise<JsonValue> {
+  const [, action, value, name] = args.positionals;
+  const headless = args.options.get('headless') === true;
+  const send = async (input: AccountAction) =>
+    headless
+      ? json(manageHeadlessAccounts(input, option(args, 'session-file')))
+      : requestDesktop(CliRpcMethod.AccountManage, input);
+  for (const [key, optionValue] of args.options) {
+    if (key === 'headless' && headless) continue;
+    if (key === 'session-file' && headless && action === 'add') continue;
+    if (key === 'commit' && action === 'remove' && optionValue === true)
+      continue;
+    throw new CliUsageError('账号操作的选项无效。');
+  }
+  if (
+    args.positionals.length !==
+    (action === 'list' ? 2 : action === 'rename' ? 4 : 3)
+  ) {
+    throw new CliUsageError('账号操作参数数量不正确，请查看 ykt --help。');
+  }
+  if (action === 'list') return send({ action });
+  if (action === 'add')
+    return send({ action, name: requiredPositional(value, 'name') });
+  const id = requiredPositional(value, 'id');
+  if (action === 'rename')
+    return send({ action, id, name: requiredPositional(name, 'name') });
+  if (action === 'remove') {
+    if (args.options.get('commit') !== true)
+      throw new CliUsageError('移除账号必须显式提供 --commit。');
+    return send({ action, id, commit: true });
+  }
+  if (action !== 'switch') throw new CliUsageError('未知的账号操作。');
+  let state = await send({ action, id });
+  const deadline = Date.now() + 30000;
+  while (
+    state &&
+    typeof state === 'object' &&
+    'restarting' in state &&
+    state.restarting
+  ) {
+    if (Date.now() >= deadline)
+      throw new DesktopCliError(
+        'RESTART_TIMEOUT',
+        '已请求切换，请重新打开桌面端或使用 account list 检查当前账号。',
+      );
+    await delay(300);
+    try {
+      state = await send({ action: 'list' });
+    } catch (error) {
+      if (!(
+        error instanceof DesktopCliError && error.code === 'DESKTOP_UNAVAILABLE'
+      ))
+        throw error;
+    }
+  }
+  if (
+    !state ||
+    typeof state !== 'object' ||
+    !('activeId' in state) ||
+    state.activeId !== id
+  ) {
+    throw new DesktopCliError(
+      'ACCOUNT_CHANGED',
+      '重启后的当前账号与目标账号不符。',
+    );
+  }
+  return state;
 }
 
 async function executeAsk(args: ParsedArgs): Promise<JsonValue> {
@@ -623,6 +705,7 @@ class CliUsageError extends Error {
 main().catch((error: unknown) => {
   const payload =
     error instanceof DesktopCliError ||
+    error instanceof YuketangError ||
     error instanceof CliUsageError ||
     error instanceof AssignmentReadError
       ? {

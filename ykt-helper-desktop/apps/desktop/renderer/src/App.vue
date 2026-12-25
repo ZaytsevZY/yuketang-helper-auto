@@ -10,6 +10,7 @@ import {
   type WebAreaBounds,
 } from '@ykt/contracts';
 
+import { useAccounts } from './composables/useAccounts';
 import ToolWorkspace from './components/ToolWorkspace.vue';
 import { toolLabels } from './tool-catalog';
 
@@ -21,6 +22,13 @@ const route =
     ? 'tools'
     : window.location.hash.replace(/^#panel=/, '');
 const panelId = isToolPanelId(route) ? route : undefined;
+const accountState = !panelId ? useAccounts().state : undefined;
+const accountName = computed(
+  () =>
+    accountState?.value?.accounts.find(
+      ({ id }) => id === accountState.value?.activeId,
+    )?.name,
+);
 const assistantCollapsed = ref(true);
 const networkCollapsed = ref(true);
 const profileChannel =
@@ -259,6 +267,19 @@ async function navigateAddress(): Promise<void> {
             {{ toolLabels[panel.id] }}
           </button>
         </nav>
+        <button
+          type="button"
+          class="account-button"
+          :title="accountName || '账号管理'"
+          :aria-label="'账号管理，当前账号 ' + (accountName || '')"
+          @click="openPanel('settings')"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="8" r="4" />
+            <path d="M4 21a8 8 0 0 1 16 0" />
+          </svg>
+          <span>{{ accountName || '账号' }}</span>
+        </button>
       </div>
 
       <div class="browser-row">

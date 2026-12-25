@@ -1,6 +1,6 @@
 # 独立 CLI：作业与考试
 
-在 `ykt-helper-win` 目录构建后，入口为 `node apps/cli/dist/ykt-cli.cjs`（下文简称 `ykt`）。作业命令加 `--headless` 后使用纯 Node HTTP 会话，不启动 Electron、浏览器、Desktop Runtime 或本机 RPC 管道。原有不带 `--headless` 的 Desktop 模式保持兼容。
+在 `ykt-helper-desktop` 目录构建后，入口为 `node apps/cli/dist/ykt-cli.cjs`（下文简称 `ykt`）。作业命令加 `--headless` 后使用纯 Node HTTP 会话，不启动 Electron、浏览器、Desktop Runtime 或本机 RPC 管道。原有不带 `--headless` 的 Desktop 模式保持兼容。
 
 ## 会话
 
@@ -18,6 +18,23 @@
 使用账号实际登录请求的完整 Cookie；`bearerToken` 和 `userId` 可省略。凭据不作为命令行参数传递、不写入结果或缓存。请将会话文件保存在仓库外并限制文件权限（macOS/Linux 可用 `chmod 600`）。凭据失效时返回 `SESSION_EXPIRED`，清除此会话的作业缓存；更新文件后重试。不会读取 Desktop Cookie 数据库或调用系统钥匙串。
 
 考试结果服务通过官方 `gen_token → /login → /exam_room/cover` 建立独立 Cookie 会话，使用域名/路径规则管理 `Set-Cookie`，不把平台 Cookie 或 Bearer 复制给考试域，也不跟随登录重定向。只有两次实时封面校验均证明已交卷、已出分且开放查看，才读取内部题目接口；进行中、未作答、未出分或未开放的考试保持封面。未发布标准答案时不从个人作答推断答案。
+
+## 独立账号管理
+
+为已有的会话文件添加本地备注，使用返回的 ID 切换。添加后需显式选择账号。独立账号与桌面端分开保存，切换立即生效，无需启动桌面端。
+
+```sh
+ykt account add "助教" --headless --session-file /path/to/ta.json
+ykt account list --headless
+ykt account rename <id> "课程助教" --headless
+ykt account switch <id> --headless
+ykt assignment list --headless
+ykt account remove <id> --headless --commit
+```
+
+`~/.yuketang-helper-cli/accounts.sqlite` 只登记 ID、名称、会话文件绝对路径和选中状态。每次使用都重新读取会话文件。移除只取消登记，原文件和作业缓存保留。移除当前账号后选中状态清空。
+
+显式传入 `--session-file` 可临时指定文件或 stdin，不改变已选账号。省略时使用已选账号，未选择时读取 `YKT_SESSION_FILE`。若环境变量和当前账号指向不同文件，命令会停止并提示明确指定会话。
 
 ## 命令
 
